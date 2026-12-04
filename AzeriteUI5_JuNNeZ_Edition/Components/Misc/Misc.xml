@@ -1,0 +1,53 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+
+	<Script file="AlertFrames.lua"/>
+	<Script file="LootRollSkin.lua"/>
+	<Script file="ArcheologyBar.lua"/>
+	<Script file="Banners.lua"/>
+	<Script file="ChatFrames.lua"/>
+	<Script file="GuildManager.lua"/>
+	<Script file="GuildManagerData.lua"/>
+	<Script file="GuildManagerTooltip.lua"/>
+	<Script file="GuildManagerWindow.lua"/>
+	<Script file="GuildManagerHome.lua"/>
+	<Script file="GuildManagerHistory.lua"/>
+	<Script file="GuildManagerFollowUp.lua"/>
+	<Script file="GuildManagerFollowUpWindow.lua"/>
+	<Script file="GuildManagerActions.lua"/>
+	<Script file="GuildManagerActionsWindow.lua"/>
+	<Script file="GuildManagerDialogs.lua"/>
+	<Script file="GuildManagerSharing.lua"/>
+	<Script file="GuildManagerSharingWindow.lua"/>
+	<Script file="GuildManagerCrafting.lua"/>
+	<Script file="GuildManagerCraftingWindow.lua"/>
+	<Script file="Containers.lua"/>
+
+	<Script file="Durability.lua"/>
+	<Script file="BugSack.lua"/>
+	<Script file="DetailsArt.lua"/>
+	<Script file="Details.lua"/>
+	<Script file="ZygorSkin.lua"/>
+	<Script file="ErrorsFrame.lua"/>
+	<Script file="GameMenu.lua"/>
+	<Script file="Info.lua"/>
+	<Script file="MythicPlus.lua"/>
+	<Script file="EnemyCasts.lua"/>
+	<Script file="Minimap.lua"/>
+	<Script file="MirrorTimers.lua"/>
+	<Script file="QuestTimers.lua"/>
+	<Script file="RaidBossEmotes.lua"/>
+	<Script file="RaidTools.lua"/>
+	<Script file="RaidToolsActions.lua"/>
+	<Script file="TargetMarkersLite.lua"/>
+	<Script file="RaidWarnings.lua"/>
+	<Script file="Tooltips.lua"/>
+	<Script file="TRP3Skin.lua"/>
+	<Script file="TrackerWoW11.lua"/>
+	<Script file="Tutorials.lua"/>
+	<Script file="UIWidgetBelowMinimap.lua"/>
+	<Script file="UIWidgetTopCenter.lua"/>
+	<Script file="VehicleSeat.lua"/>
+	<Script file="SanityBarFix.lua"/>
+	<Script file="WorldMap.lua"/>
+
+</Ui>
