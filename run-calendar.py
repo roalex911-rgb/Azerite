@@ -1,63 +1,484 @@
 #!/usr/bin/env python3
-"""Launch the shift calendar on this computer and open it in a browser."""
+"""Native desktop shift calendar. Uses only Python's standard library."""
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from datetime import date, timedelta
+import json
+import os
 from pathlib import Path
-import webbrowser
-from urllib.parse import urlsplit
+import re
+import tempfile
+import tkinter as tk
+from tkinter import ttk
 
 
-APP_FILE = Path(__file__).resolve().with_name("shift-calendar.html")
-HOST = "127.0.0.1"
-PORT = 8765
+MONTHS = (
+    "Ianuarie", "Februarie", "Martie", "Aprilie", "Mai", "Iunie",
+    "Iulie", "August", "Septembrie", "Octombrie", "Noiembrie", "Decembrie",
+)
+WEEKDAYS = ("Lun", "Mar", "Mie", "Joi", "Vin", "Sâm", "Dum")
+DAY_SLOTS = (0, 3, 5, 6, 8, 9, 11)
+WORK_SLOTS = frozenset((*DAY_SLOTS, *(slot + 14 for slot in DAY_SLOTS)))
+SLOT_BY_WEEKDAY = (0, 8, 9, 3, 11, 5, 6)
+DATA_FILE = Path.home() / ".shift-calendar" / "schedule.json"
+
+COLORS = {
+    "background": "#10151d",
+    "surface": "#181f29",
+    "raised": "#202a36",
+    "border": "#344150",
+    "text": "#eef2f8",
+    "muted": "#97a3b2",
+    "green": "#67e0b0",
+    "blue": "#79b8ff",
+    "purple": "#c1a0ff",
+    "off": "#657181",
+}
 
 
-class CalendarHandler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        if urlsplit(self.path).path not in ("/", "/shift-calendar.html"):
-            self.send_error(404)
-            return
+def build_schedule(anchor, shift, scope):
+    """Return all work shifts in the selected month or year."""
+    if scope == "year":
+        start = date(anchor.year, 1, 1)
+        end = date(anchor.year + 1, 1, 1)
+    else:
+        start = date(anchor.year, anchor.month, 1)
+        end = date(anchor.year + (anchor.month == 12), anchor.month % 12 + 1, 1)
 
+    phase = SLOT_BY_WEEKDAY[anchor.weekday()] + (14 if shift == "night" else 0)
+    schedule = {}
+    current = start
+    while current < end:
+        cycle_slot = (phase + (current - anchor).days) % 28
+        if cycle_slot in WORK_SLOTS:
+            schedule[current.isoformat()] = "day" if cycle_slot < 14 else "night"
+        current += timedelta(days=1)
+    return schedule, start, end
+
+
+def read_schedule():
+    if not DATA_FILE.exists():
+        return {}, ""
+    try:
+        stored = json.loads(DATA_FILE.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        return {}, f"Programul salvat nu a putut fi citit: {error}"
+
+    if not isinstance(stored, dict):
+        return {}, "Fișierul cu programul salvat are un format invalid."
+
+    schedule = {}
+    for key, shift in stored.items():
+        if not isinstance(key, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", key) or shift not in ("day", "night"):
+            continue
         try:
-            page = APP_FILE.read_bytes()
-        except OSError:
-            self.send_error(500, "Calendar page could not be read")
+            date.fromisoformat(key)
+        except ValueError:
+            continue
+        schedule[key] = shift
+    return schedule, ""
+
+
+def write_schedule(schedule):
+    DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=DATA_FILE.parent,
+            prefix="schedule-",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            json.dump(schedule, temporary_file, ensure_ascii=False, indent=2)
+            temporary_file.flush()
+            os.fsync(temporary_file.fileno())
+        os.replace(temporary_path, DATA_FILE)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
+class ShiftCalendarApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Calendarul turelor")
+        self.root.geometry("1120x780")
+        self.root.minsize(900, 660)
+        self.root.configure(bg=COLORS["background"])
+
+        self.schedule, load_message = read_schedule()
+        today = date.today()
+        self.selected_date = today
+        self.shift_var = tk.StringVar(value="day")
+        self.scope_var = tk.StringVar(value="month")
+        self.day_var = tk.StringVar()
+        self.month_var = tk.StringVar()
+        self.year_var = tk.StringVar()
+        self.message_var = tk.StringVar(value=load_message)
+
+        self._configure_styles()
+        self._build_layout()
+        self._sync_date_controls()
+        self._render_calendar()
+
+    def _configure_styles(self):
+        style = ttk.Style(self.root)
+        style.theme_use("clam")
+        style.configure(
+            "TCombobox",
+            fieldbackground="#151c25",
+            background=COLORS["raised"],
+            foreground=COLORS["text"],
+            arrowcolor=COLORS["text"],
+            bordercolor=COLORS["border"],
+            padding=7,
+        )
+        style.map(
+            "TCombobox",
+            fieldbackground=[("readonly", "#151c25")],
+            foreground=[("readonly", COLORS["text"])],
+        )
+
+    def _label(self, parent, text, *, size=10, color=None, bold=False, **kwargs):
+        return tk.Label(
+            parent,
+            text=text,
+            bg=kwargs.pop("bg", COLORS["surface"]),
+            fg=color or COLORS["text"],
+            font=("TkDefaultFont", size, "bold" if bold else "normal"),
+            **kwargs,
+        )
+
+    def _build_layout(self):
+        page = tk.Frame(self.root, bg=COLORS["background"], padx=26, pady=22)
+        page.pack(fill="both", expand=True)
+
+        self._label(page, "PROGRAM PERSONAL  ·  TURE DE 12 ORE", size=10, color=COLORS["green"]).pack(anchor="w")
+        self._label(page, "Calendarul turelor", size=26, bold=True).pack(anchor="w", pady=(12, 3))
+        self._label(
+            page,
+            "Planifică turele de zi și de noapte după ritmul tău de lucru.",
+            size=11,
+            color=COLORS["muted"],
+        ).pack(anchor="w")
+
+        content = tk.Frame(page, bg=COLORS["background"])
+        content.pack(fill="both", expand=True, pady=(22, 0))
+        content.grid_columnconfigure(1, weight=1)
+        content.grid_rowconfigure(0, weight=1)
+
+        controls = tk.Frame(content, bg=COLORS["surface"], padx=19, pady=18, width=270)
+        controls.grid(row=0, column=0, sticky="nsw", padx=(0, 16))
+        controls.grid_propagate(False)
+        self._label(controls, "Configurează programul", size=12, bold=True).pack(anchor="w", pady=(0, 17))
+
+        self._label(controls, "DATA DE REFERINȚĂ", size=9, color=COLORS["muted"]).pack(anchor="w", pady=(0, 7))
+        date_row = tk.Frame(controls, bg=COLORS["surface"])
+        date_row.pack(fill="x")
+        self.day_box = ttk.Combobox(date_row, textvariable=self.day_var, width=4, state="readonly")
+        self.day_box.pack(side="left", padx=(0, 6))
+        self.month_box = ttk.Combobox(
+            date_row, textvariable=self.month_var, values=MONTHS, width=12, state="readonly"
+        )
+        self.month_box.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        self.year_box = ttk.Combobox(date_row, textvariable=self.year_var, width=6, state="readonly")
+        self.year_box.pack(side="left")
+        self.day_box.bind("<<ComboboxSelected>>", self._date_control_changed)
+        self.month_box.bind("<<ComboboxSelected>>", self._date_control_changed)
+        self.year_box.bind("<<ComboboxSelected>>", self._date_control_changed)
+
+        self._label(controls, "TURA ÎN ZIUA ALEASĂ", size=9, color=COLORS["muted"]).pack(anchor="w", pady=(19, 8))
+        self._radio(controls, self.shift_var, "day", "Tura de zi", "12 ore · zi")
+        self._radio(controls, self.shift_var, "night", "Tura de noapte", "12 ore · noapte")
+
+        self._label(controls, "COMPLETEAZĂ", size=9, color=COLORS["muted"]).pack(anchor="w", pady=(18, 8))
+        self._radio(controls, self.scope_var, "month", "Luna selectată")
+        self._radio(controls, self.scope_var, "year", "Tot anul")
+
+        generate_button = tk.Button(
+            controls,
+            text="Generează programul",
+            command=self._generate,
+            bg=COLORS["green"],
+            fg="#10211c",
+            activebackground="#82ecc4",
+            activeforeground="#10211c",
+            relief="flat",
+            font=("TkDefaultFont", 10, "bold"),
+            cursor="hand2",
+            pady=11,
+        )
+        generate_button.pack(fill="x", pady=(19, 0))
+        self._label(
+            controls,
+            "Alege o zi în care știi sigur că lucrezi și tipul turei. Ciclul se repetă la fiecare 4 săptămâni.",
+            size=9,
+            color=COLORS["muted"],
+            justify="left",
+            wraplength=225,
+        ).pack(anchor="w", pady=(12, 0))
+
+        calendar = tk.Frame(content, bg=COLORS["surface"], padx=17, pady=17)
+        calendar.grid(row=0, column=1, sticky="nsew")
+        calendar.grid_columnconfigure(0, weight=1)
+        calendar.grid_rowconfigure(2, weight=1)
+        self._build_calendar(calendar)
+
+        status = tk.Label(
+            page,
+            textvariable=self.message_var,
+            bg=COLORS["background"],
+            fg=COLORS["green"],
+            anchor="w",
+            font=("TkDefaultFont", 9),
+        )
+        status.pack(fill="x", pady=(10, 0))
+        self.status_label = status
+
+    def _radio(self, parent, variable, value, title, subtitle=None):
+        row = tk.Frame(parent, bg=COLORS["raised"], padx=9, pady=7)
+        row.pack(fill="x", pady=3)
+        button = tk.Radiobutton(
+            row,
+            variable=variable,
+            value=value,
+            bg=COLORS["raised"],
+            fg=COLORS["text"],
+            activebackground=COLORS["raised"],
+            activeforeground=COLORS["text"],
+            selectcolor=COLORS["surface"],
+            highlightthickness=0,
+            cursor="hand2",
+        )
+        button.pack(side="left", padx=(0, 4))
+        labels = tk.Frame(row, bg=COLORS["raised"])
+        labels.pack(side="left", fill="x")
+        self._label(labels, title, size=10, bold=True, bg=COLORS["raised"]).pack(anchor="w")
+        if subtitle:
+            self._label(labels, subtitle, size=8, color=COLORS["muted"], bg=COLORS["raised"]).pack(anchor="w", pady=(2, 0))
+
+    def _build_calendar(self, parent):
+        header = tk.Frame(parent, bg=COLORS["surface"])
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 15))
+        header.grid_columnconfigure(0, weight=1)
+        heading = tk.Frame(header, bg=COLORS["surface"])
+        heading.grid(row=0, column=0, sticky="w")
+        self.month_title = self._label(heading, "", size=17, bold=True)
+        self.month_title.pack(anchor="w")
+        self.selected_title = self._label(heading, "", size=9, color=COLORS["muted"])
+        self.selected_title.pack(anchor="w", pady=(4, 0))
+
+        nav = tk.Frame(header, bg=COLORS["surface"])
+        nav.grid(row=0, column=1, sticky="e")
+        self._small_button(nav, "Astăzi", self._go_today).pack(side="left", padx=(0, 6))
+        self._small_button(nav, "‹", self._previous_month, width=3).pack(side="left", padx=3)
+        self._small_button(nav, "›", self._next_month, width=3).pack(side="left", padx=(3, 0))
+
+        weekdays = tk.Frame(parent, bg=COLORS["surface"])
+        weekdays.grid(row=1, column=0, sticky="ew", pady=(0, 5))
+        for column, name in enumerate(WEEKDAYS):
+            weekdays.grid_columnconfigure(column, weight=1, uniform="weekday")
+            self._label(weekdays, name, size=9, color=COLORS["muted"], bg=COLORS["surface"]).grid(
+                row=0, column=column, sticky="ew", pady=4
+            )
+
+        self.days_frame = tk.Frame(parent, bg=COLORS["surface"])
+        self.days_frame.grid(row=2, column=0, sticky="nsew")
+        for column in range(7):
+            self.days_frame.grid_columnconfigure(column, weight=1, uniform="day")
+        for row in range(6):
+            self.days_frame.grid_rowconfigure(row, weight=1, uniform="week")
+
+        self.summary_frame = tk.Frame(parent, bg=COLORS["surface"])
+        self.summary_frame.grid(row=3, column=0, sticky="ew", pady=(14, 0))
+        for column in range(3):
+            self.summary_frame.grid_columnconfigure(column, weight=1, uniform="summary")
+
+        self._label(
+            parent,
+            "Model: săptămâna 1 — luni, joi, sâmbătă, duminică · săptămâna 2 — marți, miercuri, vineri. "
+            "Următoarele două săptămâni repetă modelul pentru turele de noapte.",
+            size=8,
+            color=COLORS["muted"],
+            justify="left",
+            wraplength=720,
+        ).grid(row=4, column=0, sticky="w", pady=(13, 0))
+
+    def _small_button(self, parent, text, command, width=None):
+        return tk.Button(
+            parent,
+            text=text,
+            command=command,
+            width=width,
+            bg=COLORS["raised"],
+            fg=COLORS["text"],
+            activebackground=COLORS["border"],
+            activeforeground=COLORS["text"],
+            relief="flat",
+            cursor="hand2",
+            padx=8,
+            pady=6,
+        )
+
+    def _sync_date_controls(self):
+        selected = self.selected_date
+        days = (date(selected.year + (selected.month == 12), selected.month % 12 + 1, 1) - timedelta(days=1)).day
+        self.day_box.configure(values=tuple(str(day) for day in range(1, days + 1)))
+        self.year_box.configure(values=tuple(str(year) for year in range(selected.year - 8, selected.year + 9)))
+        self.day_var.set(str(selected.day))
+        self.month_var.set(MONTHS[selected.month - 1])
+        self.year_var.set(str(selected.year))
+
+    def _date_control_changed(self, _event=None):
+        try:
+            year = int(self.year_var.get())
+            month = MONTHS.index(self.month_var.get()) + 1
+            day = min(int(self.day_var.get()), (date(year + (month == 12), month % 12 + 1, 1) - timedelta(days=1)).day)
+        except (ValueError, IndexError):
+            return
+        self.selected_date = date(year, month, day)
+        self._sync_date_controls()
+        self._render_calendar()
+
+    def _set_date(self, new_date):
+        self.selected_date = new_date
+        self._sync_date_controls()
+        self._render_calendar()
+
+    def _go_today(self):
+        self._set_date(date.today())
+
+    def _previous_month(self):
+        year, month = self.selected_date.year, self.selected_date.month - 1
+        if month == 0:
+            year, month = year - 1, 12
+        day = min(self.selected_date.day, (date(year + (month == 12), month % 12 + 1, 1) - timedelta(days=1)).day)
+        self._set_date(date(year, month, day))
+
+    def _next_month(self):
+        year, month = self.selected_date.year, self.selected_date.month + 1
+        if month == 13:
+            year, month = year + 1, 1
+        day = min(self.selected_date.day, (date(year + (month == 12), month % 12 + 1, 1) - timedelta(days=1)).day)
+        self._set_date(date(year, month, day))
+
+    def _render_calendar(self):
+        selected = self.selected_date
+        self.month_title.configure(text=f"{MONTHS[selected.month - 1]} {selected.year}")
+        weekday_name = ("luni", "marți", "miercuri", "joi", "vineri", "sâmbătă", "duminică")[selected.weekday()]
+        self.selected_title.configure(text=f"Ziua de referință: {weekday_name}, {selected.day} {MONTHS[selected.month - 1]}")
+
+        for child in self.days_frame.winfo_children():
+            child.destroy()
+
+        first_day = date(selected.year, selected.month, 1)
+        start_day = first_day - timedelta(days=first_day.weekday())
+        today = date.today().isoformat()
+        totals = {"day": 0, "night": 0}
+        for key, shift in self.schedule.items():
+            try:
+                date_value = date.fromisoformat(key)
+            except ValueError:
+                continue
+            if date_value.year == selected.year and date_value.month == selected.month:
+                totals[shift] += 1
+
+        for index in range(42):
+            current = start_day + timedelta(days=index)
+            key = current.isoformat()
+            shift = self.schedule.get(key)
+            in_month = current.month == selected.month
+            is_selected = current == selected
+            if shift == "day":
+                background, foreground = "#1c3041", COLORS["blue"]
+                label = "Zi · 12h"
+            elif shift == "night":
+                background, foreground = "#2b2640", COLORS["purple"]
+                label = "Noapte · 12h"
+            elif is_selected:
+                background, foreground = "#20362f", COLORS["green"]
+                label = "Dată aleasă"
+            else:
+                background = COLORS["raised"] if in_month else COLORS["surface"]
+                foreground = COLORS["off"] if not in_month else COLORS["text"]
+                label = "Liber" if in_month else ""
+
+            if is_selected:
+                background = "#254438"
+                foreground = COLORS["green"]
+            elif key == today and not shift:
+                background = "#303844"
+
+            text = f"{current.day}\n{label}" if label else str(current.day)
+            button = tk.Button(
+                self.days_frame,
+                text=text,
+                command=lambda value=current: self._set_date(value),
+                anchor="nw",
+                justify="left",
+                bg=background,
+                fg=foreground,
+                activebackground="#354354",
+                activeforeground=COLORS["text"],
+                disabledforeground=COLORS["off"],
+                relief="flat",
+                borderwidth=0,
+                padx=8,
+                pady=6,
+                font=("TkDefaultFont", 9, "bold"),
+                cursor="hand2",
+            )
+            if not in_month and not shift:
+                button.configure(fg=COLORS["off"])
+            button.grid(row=index // 7, column=index % 7, sticky="nsew", padx=2, pady=2)
+
+        self._render_summary(totals)
+
+    def _render_summary(self, totals):
+        for child in self.summary_frame.winfo_children():
+            child.destroy()
+        summary = (
+            ("Ture luna aceasta", str(totals["day"] + totals["night"]), COLORS["text"]),
+            ("Ture de zi", str(totals["day"]), COLORS["blue"]),
+            ("Ture de noapte", str(totals["night"]), COLORS["purple"]),
+        )
+        for column, (title, value, color) in enumerate(summary):
+            card = tk.Frame(self.summary_frame, bg=COLORS["raised"], padx=11, pady=9)
+            card.grid(row=0, column=column, sticky="ew", padx=(0 if column == 0 else 4, 4))
+            self._label(card, title, size=8, color=COLORS["muted"], bg=COLORS["raised"]).pack(anchor="w")
+            self._label(card, value, size=15, color=color, bold=True, bg=COLORS["raised"]).pack(anchor="w", pady=(3, 0))
+
+    def _set_message(self, text, error=False):
+        self.message_var.set(text)
+        self.status_label.configure(fg="#ff9a9a" if error else COLORS["green"])
+
+    def _generate(self):
+        scope = self.scope_var.get()
+        generated, start, end = build_schedule(self.selected_date, self.shift_var.get(), scope)
+        updated = {
+            key: shift
+            for key, shift in self.schedule.items()
+            if not (start.isoformat() <= key < end.isoformat())
+        }
+        updated.update(generated)
+        try:
+            write_schedule(updated)
+        except OSError as error:
+            self._set_message(f"Programul nu a putut fi salvat: {error}", error=True)
             return
 
-        self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(page)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(page)
-
-    def log_message(self, format_string, *args):
-        print(f"[calendar] {args[0]}")
+        self.schedule = updated
+        range_name = "tot anul" if scope == "year" else MONTHS[self.selected_date.month - 1]
+        self._set_message(f"Program generat pentru {range_name}: {len(generated)} ture.")
+        self._render_calendar()
 
 
 def main():
-    if not APP_FILE.is_file():
-        raise SystemExit(f"Nu găsesc aplicația: {APP_FILE}")
-
-    try:
-        server = ThreadingHTTPServer((HOST, PORT), CalendarHandler)
-    except OSError as error:
-        raise SystemExit(
-            f"Nu pot porni calendarul la http://{HOST}:{PORT}/ "
-            f"(portul poate fi deja folosit): {error}"
-        ) from error
-
-    url = f"http://{HOST}:{PORT}/"
-    print(f"Calendarul rulează local: {url}")
-    print("Oprește-l cu Ctrl+C.")
-    webbrowser.open(url)
-
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        print("\nCalendar oprit.")
-    finally:
-        server.server_close()
+    root = tk.Tk()
+    ShiftCalendarApp(root)
+    root.mainloop()
 
 
 if __name__ == "__main__":
