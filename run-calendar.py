@@ -65,17 +65,26 @@ def build_schedule(anchor, shift, scope):
 
 def read_schedule():
     if not DATA_FILE.exists():
-        return {}, ""
+        return {}, set(), ""
     try:
         stored = json.loads(DATA_FILE.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        return {}, f"Programul salvat nu a putut fi citit: {error}"
+        return {}, set(), f"Programul salvat nu a putut fi citit: {error}"
 
     if not isinstance(stored, dict):
-        return {}, "Fișierul cu programul salvat are un format invalid."
+        return {}, set(), "Fișierul cu programul salvat are un format invalid."
+
+    if "schedule" in stored or "vacations" in stored:
+        saved_schedule = stored.get("schedule", {})
+        saved_vacations = stored.get("vacations", [])
+        if not isinstance(saved_schedule, dict) or not isinstance(saved_vacations, list):
+            return {}, set(), "Fișierul cu programul salvat are un format invalid."
+    else:
+        saved_schedule = stored
+        saved_vacations = []
 
     schedule = {}
-    for key, shift in stored.items():
+    for key, shift in saved_schedule.items():
         if not isinstance(key, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", key) or shift not in ("day", "night"):
             continue
         try:
@@ -83,10 +92,19 @@ def read_schedule():
         except ValueError:
             continue
         schedule[key] = shift
-    return schedule, ""
+    vacations = set()
+    for key in saved_vacations:
+        if not isinstance(key, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", key):
+            continue
+        try:
+            date.fromisoformat(key)
+        except ValueError:
+            continue
+        vacations.add(key)
+    return schedule, vacations, ""
 
 
-def write_schedule(schedule):
+def write_schedule(schedule, vacations):
     DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = None
     try:
@@ -99,7 +117,12 @@ def write_schedule(schedule):
             delete=False,
         ) as temporary_file:
             temporary_path = Path(temporary_file.name)
-            json.dump(schedule, temporary_file, ensure_ascii=False, indent=2)
+            json.dump(
+                {"schedule": schedule, "vacations": sorted(vacations)},
+                temporary_file,
+                ensure_ascii=False,
+                indent=2,
+            )
             temporary_file.flush()
             os.fsync(temporary_file.fileno())
         os.replace(temporary_path, DATA_FILE)
@@ -116,7 +139,7 @@ class ShiftCalendarApp:
         self.root.minsize(900, 660)
         self.root.configure(bg=COLORS["background"])
 
-        self.schedule, load_message = read_schedule()
+        self.schedule, self.vacations, load_message = read_schedule()
         today = date.today()
         self.selected_date = today
         self.shift_var = tk.StringVar(value="day")
@@ -142,6 +165,18 @@ class ShiftCalendarApp:
             arrowcolor=COLORS["text"],
             bordercolor=COLORS["border"],
             padding=7,
+        )
+        style.configure("TNotebook", background=COLORS["surface"], borderwidth=0)
+        style.configure(
+            "TNotebook.Tab",
+            background=COLORS["raised"],
+            foreground=COLORS["muted"],
+            padding=(7, 7),
+        )
+        style.map(
+            "TNotebook.Tab",
+            background=[("selected", COLORS["surface"])],
+            foreground=[("selected", COLORS["green"])],
         )
         style.map(
             "TCombobox",
@@ -177,13 +212,18 @@ class ShiftCalendarApp:
         content.grid_columnconfigure(1, weight=1)
         content.grid_rowconfigure(0, weight=1)
 
-        controls = tk.Frame(content, bg=COLORS["surface"], padx=19, pady=18, width=270)
+        controls = tk.Frame(content, bg=COLORS["surface"], padx=10, pady=12, width=330)
         controls.grid(row=0, column=0, sticky="nsw", padx=(0, 16))
         controls.grid_propagate(False)
-        self._label(controls, "Configurează programul", size=12, bold=True).pack(anchor="w", pady=(0, 17))
+        self.tabs = ttk.Notebook(controls)
+        self.tabs.pack(fill="both", expand=True)
+        schedule_tab = tk.Frame(self.tabs, bg=COLORS["surface"], padx=10, pady=12)
+        vacation_tab = tk.Frame(self.tabs, bg=COLORS["surface"], padx=10, pady=12)
+        self.tabs.add(schedule_tab, text="Configurează programul")
+        self.tabs.add(vacation_tab, text="Programare concediu")
 
-        self._label(controls, "DATA DE REFERINȚĂ", size=9, color=COLORS["muted"]).pack(anchor="w", pady=(0, 7))
-        date_row = tk.Frame(controls, bg=COLORS["surface"])
+        self._label(schedule_tab, "DATA DE REFERINȚĂ", size=9, color=COLORS["muted"]).pack(anchor="w", pady=(0, 7))
+        date_row = tk.Frame(schedule_tab, bg=COLORS["surface"])
         date_row.pack(fill="x")
         self.day_box = ttk.Combobox(date_row, textvariable=self.day_var, width=4, state="readonly")
         self.day_box.pack(side="left", padx=(0, 6))
@@ -197,16 +237,16 @@ class ShiftCalendarApp:
         self.month_box.bind("<<ComboboxSelected>>", self._date_control_changed)
         self.year_box.bind("<<ComboboxSelected>>", self._date_control_changed)
 
-        self._label(controls, "TURA ÎN ZIUA ALEASĂ", size=9, color=COLORS["muted"]).pack(anchor="w", pady=(19, 8))
-        self._radio(controls, self.shift_var, "day", "Tura de zi", "12 ore · zi")
-        self._radio(controls, self.shift_var, "night", "Tura de noapte", "12 ore · noapte")
+        self._label(schedule_tab, "TURA ÎN ZIUA ALEASĂ", size=9, color=COLORS["muted"]).pack(anchor="w", pady=(19, 8))
+        self._radio(schedule_tab, self.shift_var, "day", "Tura de zi", "12 ore · zi")
+        self._radio(schedule_tab, self.shift_var, "night", "Tura de noapte", "12 ore · noapte")
 
-        self._label(controls, "COMPLETEAZĂ", size=9, color=COLORS["muted"]).pack(anchor="w", pady=(18, 8))
-        self._radio(controls, self.scope_var, "month", "Luna selectată")
-        self._radio(controls, self.scope_var, "year", "Tot anul")
+        self._label(schedule_tab, "COMPLETEAZĂ", size=9, color=COLORS["muted"]).pack(anchor="w", pady=(18, 8))
+        self._radio(schedule_tab, self.scope_var, "month", "Luna selectată")
+        self._radio(schedule_tab, self.scope_var, "year", "Tot anul")
 
         generate_button = tk.Button(
-            controls,
+            schedule_tab,
             text="Generează programul",
             command=self._generate,
             bg=COLORS["green"],
@@ -220,13 +260,49 @@ class ShiftCalendarApp:
         )
         generate_button.pack(fill="x", pady=(19, 0))
         self._label(
-            controls,
+            schedule_tab,
             "Alege o zi în care știi sigur că lucrezi și tipul turei. Ciclul se repetă la fiecare 4 săptămâni.",
             size=9,
             color=COLORS["muted"],
             justify="left",
-            wraplength=225,
+            wraplength=210,
         ).pack(anchor="w", pady=(12, 0))
+
+        self._label(
+            vacation_tab,
+            "Selectează o zi din calendar, apoi marcheaz-o ca zi de concediu. Marcajul CO nu șterge tura configurată.",
+            size=9,
+            color=COLORS["muted"],
+            justify="left",
+            wraplength=210,
+        ).pack(anchor="w", pady=(0, 14))
+        tk.Button(
+            vacation_tab,
+            text="Marchează ziua selectată CO",
+            command=lambda: self._set_vacation_day(True),
+            bg=COLORS["green"],
+            fg="#10211c",
+            activebackground="#82ecc4",
+            activeforeground="#10211c",
+            relief="flat",
+            font=("TkDefaultFont", 9, "bold"),
+            cursor="hand2",
+            pady=9,
+            wraplength=190,
+        ).pack(fill="x")
+        tk.Button(
+            vacation_tab,
+            text="Elimină marcajul CO",
+            command=lambda: self._set_vacation_day(False),
+            bg=COLORS["raised"],
+            fg=COLORS["text"],
+            activebackground=COLORS["border"],
+            activeforeground=COLORS["text"],
+            relief="flat",
+            font=("TkDefaultFont", 9, "bold"),
+            cursor="hand2",
+            pady=9,
+        ).pack(fill="x", pady=(8, 0))
 
         calendar = tk.Frame(content, bg=COLORS["surface"], padx=17, pady=17)
         calendar.grid(row=0, column=1, sticky="nsew")
@@ -301,7 +377,7 @@ class ShiftCalendarApp:
 
         self.summary_frame = tk.Frame(parent, bg=COLORS["surface"])
         self.summary_frame.grid(row=3, column=0, sticky="ew", pady=(14, 0))
-        for column in range(3):
+        for column in range(4):
             self.summary_frame.grid_columnconfigure(column, weight=1, uniform="summary")
 
         self._label(
@@ -384,7 +460,7 @@ class ShiftCalendarApp:
         first_day = date(selected.year, selected.month, 1)
         start_day = first_day - timedelta(days=first_day.weekday())
         today = date.today().isoformat()
-        totals = {"day": 0, "night": 0}
+        totals = {"day": 0, "night": 0, "vacation": 0}
         for key, shift in self.schedule.items():
             try:
                 date_value = date.fromisoformat(key)
@@ -392,6 +468,11 @@ class ShiftCalendarApp:
                 continue
             if date_value.year == selected.year and date_value.month == selected.month:
                 totals[shift] += 1
+        totals["vacation"] = sum(
+            1
+            for key in self.vacations
+            if key.startswith(f"{selected.year:04d}-{selected.month:02d}-")
+        )
 
         for index in range(42):
             current = start_day + timedelta(days=index)
@@ -399,7 +480,10 @@ class ShiftCalendarApp:
             shift = self.schedule.get(key)
             in_month = current.month == selected.month
             is_selected = current == selected
-            if shift == "day":
+            if key in self.vacations:
+                background, foreground = "#263b32", COLORS["green"]
+                label = "CO"
+            elif shift == "day":
                 background, foreground = "#1c3041", COLORS["blue"]
                 label = "Zi · 12h"
             elif shift == "night":
@@ -416,7 +500,7 @@ class ShiftCalendarApp:
             if is_selected:
                 background = "#254438"
                 foreground = COLORS["green"]
-            elif key == today and not shift:
+            elif key == today and not shift and key not in self.vacations:
                 background = "#303844"
 
             text = f"{current.day}\n{label}" if label else str(current.day)
@@ -438,7 +522,7 @@ class ShiftCalendarApp:
                 font=("TkDefaultFont", 9, "bold"),
                 cursor="hand2",
             )
-            if not in_month and not shift:
+            if not in_month and not shift and key not in self.vacations:
                 button.configure(fg=COLORS["off"])
             button.grid(row=index // 7, column=index % 7, sticky="nsew", padx=2, pady=2)
 
@@ -451,16 +535,50 @@ class ShiftCalendarApp:
             ("Ture luna aceasta", str(totals["day"] + totals["night"]), COLORS["text"]),
             ("Ture de zi", str(totals["day"]), COLORS["blue"]),
             ("Ture de noapte", str(totals["night"]), COLORS["purple"]),
+            ("Concedii luna aceasta", str(totals["vacation"]), COLORS["green"]),
         )
         for column, (title, value, color) in enumerate(summary):
-            card = tk.Frame(self.summary_frame, bg=COLORS["raised"], padx=11, pady=9)
-            card.grid(row=0, column=column, sticky="ew", padx=(0 if column == 0 else 4, 4))
-            self._label(card, title, size=8, color=COLORS["muted"], bg=COLORS["raised"]).pack(anchor="w")
-            self._label(card, value, size=15, color=color, bold=True, bg=COLORS["raised"]).pack(anchor="w", pady=(3, 0))
+            card = tk.Frame(self.summary_frame, bg=COLORS["raised"], padx=8, pady=8)
+            card.grid(row=0, column=column, sticky="ew", padx=(0 if column == 0 else 3, 3))
+            self._label(
+                card,
+                title,
+                size=8,
+                color=COLORS["muted"],
+                bg=COLORS["raised"],
+                wraplength=140,
+                justify="left",
+            ).pack(anchor="w")
+            self._label(card, value, size=14, color=color, bold=True, bg=COLORS["raised"]).pack(anchor="w", pady=(3, 0))
 
     def _set_message(self, text, error=False):
         self.message_var.set(text)
         self.status_label.configure(fg="#ff9a9a" if error else COLORS["green"])
+
+    def _set_vacation_day(self, is_vacation):
+        key = self.selected_date.isoformat()
+        if (key in self.vacations) == is_vacation:
+            message = "Ziua selectată este deja marcată CO." if is_vacation else "Ziua selectată nu are marcaj CO."
+            self._set_message(message)
+            return
+
+        updated = set(self.vacations)
+        if is_vacation:
+            updated.add(key)
+        else:
+            updated.remove(key)
+        try:
+            write_schedule(self.schedule, updated)
+        except OSError as error:
+            self._set_message(f"Marcajul CO nu a putut fi salvat: {error}", error=True)
+            return
+
+        self.vacations = updated
+        self._set_message(
+            f"Ziua de {self.selected_date.day} {MONTHS[self.selected_date.month - 1]} "
+            f"{'marcată CO' if is_vacation else 'nu mai este marcată CO'}."
+        )
+        self._render_calendar()
 
     def _generate(self):
         scope = self.scope_var.get()
@@ -472,7 +590,7 @@ class ShiftCalendarApp:
         }
         updated.update(generated)
         try:
-            write_schedule(updated)
+            write_schedule(updated, self.vacations)
         except OSError as error:
             self._set_message(f"Programul nu a putut fi salvat: {error}", error=True)
             return
