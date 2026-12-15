@@ -28,6 +28,12 @@ DAY_SLOTS = (0, 3, 5, 6, 8, 9, 11)
 WORK_SLOTS = frozenset((*DAY_SLOTS, *(slot + 14 for slot in DAY_SLOTS)))
 SLOT_BY_WEEKDAY = (0, 8, 9, 3, 11, 5, 6)
 DATA_FILE = Path.home() / ".shift-calendar" / "schedule.json"
+ANNUAL_LEAVE_DAYS = 24
+ANNUAL_LEAVE_OVERRIDES = {2026: 27}
+INITIAL_LEAVE_YEAR = 2026
+INITIAL_LEAVE_REMAINING = 5
+INITIAL_LEAVE_USED = ANNUAL_LEAVE_OVERRIDES[INITIAL_LEAVE_YEAR] - INITIAL_LEAVE_REMAINING
+INITIAL_LEAVE_TRACKING_START = date(2026, 12, 15)
 
 COLORS = {
     "background": "#10151d",
@@ -61,6 +67,36 @@ def build_schedule(anchor, shift, scope):
             schedule[current.isoformat()] = "day" if cycle_slot < 14 else "night"
         current += timedelta(days=1)
     return schedule, start, end
+
+
+def annual_leave_summary(year, vacations, today=None):
+    """Calculate this year's leave balance, carrying unused days forward."""
+    today = today or date.today()
+    first_year = min(INITIAL_LEAVE_YEAR, year)
+    carryover = 0
+    summary = {}
+
+    for leave_year in range(first_year, year + 1):
+        total = ANNUAL_LEAVE_OVERRIDES.get(leave_year, ANNUAL_LEAVE_DAYS) + carryover
+        opening_used = INITIAL_LEAVE_USED if leave_year == INITIAL_LEAVE_YEAR else 0
+        leave_dates = tuple(
+            leave_date
+            for leave_date in map(date.fromisoformat, vacations)
+            if leave_date.year == leave_year
+            and (leave_year != INITIAL_LEAVE_YEAR or leave_date >= INITIAL_LEAVE_TRACKING_START)
+        )
+        performed = opening_used + sum(leave_date <= today for leave_date in leave_dates)
+        scheduled = sum(leave_date > today for leave_date in leave_dates)
+        remaining = max(0, total - performed - scheduled)
+        summary = {
+            "total": total,
+            "performed": performed,
+            "scheduled": scheduled,
+            "remaining": remaining,
+        }
+        carryover = remaining
+
+    return summary
 
 
 def read_schedule():
@@ -268,6 +304,32 @@ class ShiftCalendarApp:
             wraplength=210,
         ).pack(anchor="w", pady=(12, 0))
 
+        self.leave_stat_labels = {}
+        self.leave_stats_frame = tk.Frame(vacation_tab, bg=COLORS["surface"])
+        self.leave_stats_frame.pack(fill="x", pady=(0, 12))
+        for column in range(2):
+            self.leave_stats_frame.grid_columnconfigure(column, weight=1, uniform="leave-stat")
+        leave_stats = (
+            ("total", "Total zile an curent", COLORS["text"]),
+            ("performed", "Zile efectuate", COLORS["blue"]),
+            ("scheduled", "Zile programate", COLORS["purple"]),
+            ("remaining", "Zile rămase", COLORS["green"]),
+        )
+        for index, (key, title, color) in enumerate(leave_stats):
+            card = tk.Frame(self.leave_stats_frame, bg=COLORS["raised"], padx=8, pady=7)
+            card.grid(row=index // 2, column=index % 2, sticky="ew", padx=3, pady=3)
+            self._label(
+                card,
+                title,
+                size=8,
+                color=COLORS["muted"],
+                bg=COLORS["raised"],
+                wraplength=120,
+                justify="left",
+            ).pack(anchor="w")
+            value_label = self._label(card, "0", size=14, color=color, bold=True, bg=COLORS["raised"])
+            value_label.pack(anchor="w", pady=(2, 0))
+            self.leave_stat_labels[key] = value_label
         self._label(
             vacation_tab,
             "Selectează o zi din calendar, apoi marcheaz-o ca zi de concediu. Marcajul CO nu șterge tura configurată.",
@@ -527,6 +589,7 @@ class ShiftCalendarApp:
             button.grid(row=index // 7, column=index % 7, sticky="nsew", padx=2, pady=2)
 
         self._render_summary(totals)
+        self._render_leave_summary()
 
     def _render_summary(self, totals):
         for child in self.summary_frame.winfo_children():
@@ -550,6 +613,11 @@ class ShiftCalendarApp:
                 justify="left",
             ).pack(anchor="w")
             self._label(card, value, size=14, color=color, bold=True, bg=COLORS["raised"]).pack(anchor="w", pady=(3, 0))
+
+    def _render_leave_summary(self):
+        summary = annual_leave_summary(date.today().year, self.vacations)
+        for key, label in self.leave_stat_labels.items():
+            label.configure(text=str(summary[key]))
 
     def _set_message(self, text, error=False):
         self.message_var.set(text)
