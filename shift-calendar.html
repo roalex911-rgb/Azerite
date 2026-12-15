@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="ro">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10151d">
+  <title>Calendar ture — Programul meu</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #10151d;
+      color: #eef2f8;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+      --surface: #181f29;
+      --surface-raised: #1d2632;
+      --border: #2b3542;
+      --muted: #8d99a9;
+      --green: #67e0b0;
+      --blue: #79b8ff;
+      --purple: #c1a0ff;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      min-width: 320px;
+      min-height: 100vh;
+      margin: 0;
+      background:
+        radial-gradient(ellipse at 82% 0%, rgb(61 111 111 / 13%), transparent 36rem),
+        #10151d;
+    }
+
+    button, select { font: inherit; }
+    button { color: inherit; }
+
+    .shell { width: min(1320px, calc(100% - 48px)); margin: 0 auto; padding: 38px 0 52px; }
+    .topline { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; letter-spacing: .04em; }
+    .brand-mark {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      place-items: center;
+      border: 1px solid rgb(103 224 176 / 28%);
+      border-radius: 11px;
+      color: var(--green);
+      background: rgb(103 224 176 / 8%);
+    }
+    .brand-mark svg { width: 18px; height: 18px; }
+    h1 { margin: 23px 0 7px; font-size: clamp(30px, 4vw, 42px); letter-spacing: -.045em; line-height: 1.1; }
+    .subtitle { margin: 0; color: #9da8b7; font-size: 15px; line-height: 1.6; }
+
+    .layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 22px; margin-top: 30px; align-items: start; }
+    .panel { border: 1px solid var(--border); border-radius: 17px; background: rgb(24 31 41 / 92%); box-shadow: 0 12px 35px rgb(0 0 0 / 12%); }
+    .setup { padding: 22px; }
+    .section-heading { margin: 0 0 19px; font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
+    .field { margin-top: 16px; }
+    .field-label { display: block; margin-bottom: 8px; color: #aab4c1; font-size: 12px; font-weight: 600; letter-spacing: .035em; }
+    .date-fields { display: grid; grid-template-columns: 1fr 1.35fr .8fr; gap: 8px; }
+    select {
+      width: 100%;
+      min-width: 0;
+      height: 42px;
+      padding: 0 11px;
+      border: 1px solid #354150;
+      border-radius: 9px;
+      outline: none;
+      color: #e8edf4;
+      background: #151b24;
+    }
+    select:focus-visible, button:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+
+    .shift-options { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+    .shift-option { position: relative; }
+    .shift-option input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+    .shift-option label {
+      display: flex;
+      min-height: 74px;
+      flex-direction: column;
+      justify-content: center;
+      gap: 5px;
+      padding: 11px;
+      border: 1px solid #354150;
+      border-radius: 11px;
+      color: #e8edf4;
+      background: #151b24;
+      cursor: pointer;
+      transition: border-color .15s, background .15s;
+    }
+    .shift-option label span:first-child { font-size: 13px; font-weight: 650; }
+    .shift-option label span:last-child { color: var(--muted); font-size: 11px; }
+    .shift-option input:checked + label { border-color: rgb(103 224 176 / 70%); background: rgb(103 224 176 / 8%); }
+    .shift-option input:checked + label span:first-child { color: var(--green); }
+    .shift-option input:focus-visible + label { outline: 2px solid var(--green); outline-offset: 2px; }
+
+    .scope-options { display: grid; gap: 8px; }
+    .scope-option { display: flex; min-height: 43px; align-items: center; gap: 10px; padding: 0 11px; border: 1px solid #354150; border-radius: 10px; color: #c4ccd7; cursor: pointer; }
+    .scope-option:has(input:checked) { border-color: #667486; background: #222c38; color: #f0f3f8; }
+    .scope-option input { accent-color: var(--green); }
+    .scope-option span { font-size: 13px; }
+
+    .generate {
+      display: flex;
+      width: 100%;
+      min-height: 46px;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      margin-top: 20px;
+      border: 0;
+      border-radius: 10px;
+      color: #10211c;
+      background: var(--green);
+      font-size: 13px;
+      font-weight: 750;
+      cursor: pointer;
+      transition: filter .15s, transform .15s;
+    }
+    .generate:hover { filter: brightness(1.06); transform: translateY(-1px); }
+    .generate svg { width: 17px; height: 17px; }
+    .hint { margin: 13px 0 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+    .message { min-height: 18px; margin: 10px 0 0; color: var(--green); font-size: 12px; line-height: 1.5; }
+    .message.error { color: #ff9a9a; }
+
+    .calendar-panel { padding: 22px; }
+    .calendar-header { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 21px; }
+    .month-title { margin: 0; font-size: 21px; font-weight: 680; letter-spacing: -.025em; }
+    .month-subtitle { margin: 5px 0 0; color: var(--muted); font-size: 12px; }
+    .month-nav { display: flex; align-items: center; gap: 8px; }
+    .icon-button {
+      display: grid;
+      width: 37px;
+      height: 37px;
+      place-items: center;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      color: #c8d0db;
+      background: #1c2530;
+      cursor: pointer;
+    }
+    .icon-button:hover { border-color: #526170; background: #25303d; }
+    .icon-button svg { width: 17px; height: 17px; }
+    .today-button { height: 37px; padding: 0 12px; border: 1px solid var(--border); border-radius: 9px; color: #c8d0db; background: #1c2530; font-size: 12px; cursor: pointer; }
+    .today-button:hover { border-color: #526170; background: #25303d; }
+
+    .weekday-row, .calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+    .weekday-row { margin-bottom: 8px; }
+    .weekday { padding: 0 4px 8px; color: #8793a2; font-size: 10px; font-weight: 700; letter-spacing: .07em; text-align: center; text-transform: uppercase; }
+    .calendar-grid { gap: 6px; }
+    .day-cell {
+      position: relative;
+      display: flex;
+      min-width: 0;
+      min-height: 93px;
+      flex-direction: column;
+      align-items: flex-start;
+      padding: 9px;
+      border: 1px solid #2b3542;
+      border-radius: 10px;
+      background: #171e27;
+      text-align: left;
+      cursor: pointer;
+      transition: border-color .12s, background .12s;
+    }
+    .day-cell:hover { border-color: #657487; background: #202a35; }
+    .day-cell.outside { border-color: transparent; background: transparent; }
+    .day-cell.outside .day-number { color: #566170; }
+    .day-cell.today:not(.selected) { border-color: #526071; }
+    .day-cell.selected { border-color: var(--green); background: rgb(103 224 176 / 7%); box-shadow: inset 0 0 0 1px rgb(103 224 176 / 12%); }
+    .day-number { display: flex; width: 23px; height: 23px; align-items: center; justify-content: center; border-radius: 7px; color: #dce2ea; font-size: 12px; }
+    .today .day-number { color: #111a22; background: #d2dae4; font-weight: 750; }
+    .selected .day-number { color: #10211c; background: var(--green); font-weight: 750; }
+    .shift-badge { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; padding: 5px 7px; border-radius: 6px; font-size: 10px; font-weight: 700; white-space: nowrap; }
+    .shift-badge::before { width: 5px; height: 5px; flex: 0 0 5px; border-radius: 50%; background: currentColor; content: ""; }
+    .shift-badge.day { color: var(--blue); background: rgb(121 184 255 / 12%); }
+    .shift-badge.night { color: var(--purple); background: rgb(193 160 255 / 12%); }
+    .off-label { margin-top: 10px; color: #667282; font-size: 10px; }
+
+    .summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 18px; }
+    .stat { min-height: 75px; padding: 13px 15px; border: 1px solid var(--border); border-radius: 11px; background: #171e27; }
+    .stat-label { color: var(--muted); font-size: 11px; }
+    .stat-value { margin-top: 6px; font-size: 19px; font-weight: 700; letter-spacing: -.02em; }
+    .stat-value.day-color { color: var(--blue); }
+    .stat-value.night-color { color: var(--purple); }
+    .footnote { margin: 16px 2px 0; color: #758192; font-size: 11px; line-height: 1.6; }
+    .footnote strong { color: #aab5c2; font-weight: 600; }
+
+    @media (max-width: 880px) {
+      .layout { grid-template-columns: 1fr; }
+      .setup { order: 1; }
+      .calendar-panel { order: 2; }
+    }
+    @media (max-width: 560px) {
+      .shell { width: min(100% - 24px, 500px); padding-top: 24px; }
+      .layout { gap: 14px; margin-top: 22px; }
+      .setup, .calendar-panel { padding: 16px; border-radius: 14px; }
+      .calendar-header { align-items: flex-start; }
+      .month-title { font-size: 18px; }
+      .today-button { display: none; }
+      .calendar-grid { gap: 3px; }
+      .day-cell { min-height: 67px; padding: 5px 4px; border-radius: 7px; }
+      .day-number { width: 21px; height: 21px; font-size: 11px; }
+      .shift-badge { gap: 0; margin-top: 6px; padding: 4px 5px; font-size: 0; }
+      .shift-badge::before { width: 6px; height: 6px; flex-basis: 6px; }
+      .off-label { margin-top: 8px; font-size: 9px; }
+      .summary { gap: 6px; }
+      .stat { min-height: 67px; padding: 11px 9px; }
+      .stat-label { font-size: 10px; }
+      .stat-value { font-size: 17px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <div class="topline">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M7.5 3.5v3M16.5 3.5v3M3.5 9.5h17M8 13h.01M12 13h.01M16 13h.01M8 16.5h.01M12 16.5h.01"/></svg>
+      </span>
+      <span>PROGRAM PERSONAL · TURE DE 12 ORE</span>
+    </div>
+    <h1>Calendarul turelor</h1>
+    <p class="subtitle">Organizează-ți programul de zi și de noapte, după ritmul tău de lucru.</p>
+
+    <div class="layout">
+      <aside class="panel setup" aria-labelledby="setup-title">
+        <h2 class="section-heading" id="setup-title">Configurează programul</h2>
+        <div class="field">
+          <label class="field-label" for="year-select">Data de referință</label>
+          <div class="date-fields">
+            <select id="day-select" aria-label="Ziua"></select>
+            <select id="month-select" aria-label="Luna"></select>
+            <select id="year-select" aria-label="Anul"></select>
+          </div>
+        </div>
+
+        <fieldset class="field" style="padding:0;border:0">
+          <legend class="field-label">Ce tură ai în ziua aleasă?</legend>
+          <div class="shift-options">
+            <div class="shift-option">
+              <input id="shift-day" type="radio" name="shift" value="day" checked>
+              <label for="shift-day"><span>Tura de zi</span><span>12 ore · zi</span></label>
+            </div>
+            <div class="shift-option">
+              <input id="shift-night" type="radio" name="shift" value="night">
+              <label for="shift-night"><span>Tura de noapte</span><span>12 ore · noapte</span></label>
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset class="field" style="padding:0;border:0">
+          <legend class="field-label">Completează programul pentru</legend>
+          <div class="scope-options">
+            <label class="scope-option"><input type="radio" name="scope" value="month" checked><span>Luna selectată</span></label>
+            <label class="scope-option"><input type="radio" name="scope" value="year"><span>Tot anul</span></label>
+          </div>
+        </fieldset>
+
+        <button class="generate" id="generate-button" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2"/></svg>
+          Generează programul
+        </button>
+        <p class="hint">Alege o zi în care știi sigur că lucrezi și tipul turei. Programul se repetă la fiecare 4 săptămâni.</p>
+        <p class="message" id="message" role="status" aria-live="polite"></p>
+      </aside>
+
+      <section class="panel calendar-panel" aria-label="Calendarul turelor">
+        <div class="calendar-header">
+          <div>
+            <h2 class="month-title" id="calendar-title"></h2>
+            <p class="month-subtitle" id="selected-date-label"></p>
+          </div>
+          <div class="month-nav">
+            <button class="today-button" id="today-button" type="button">Astăzi</button>
+            <button class="icon-button" id="previous-month" type="button" aria-label="Luna anterioară">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <button class="icon-button" id="next-month" type="button" aria-label="Luna următoare">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="weekday-row" aria-hidden="true">
+          <div class="weekday">Lun</div><div class="weekday">Mar</div><div class="weekday">Mie</div><div class="weekday">Joi</div><div class="weekday">Vin</div><div class="weekday">Sâm</div><div class="weekday">Dum</div>
+        </div>
+        <div class="calendar-grid" id="calendar-grid" role="grid" aria-label="Zilele lunii"></div>
+        <div class="summary" aria-label="Totaluri luna afișată">
+          <div class="stat"><div class="stat-label">Ture luna aceasta</div><div class="stat-value" id="total-shifts">0</div></div>
+          <div class="stat"><div class="stat-label">Ture de zi</div><div class="stat-value day-color" id="day-shifts">0</div></div>
+          <div class="stat"><div class="stat-label">Ture de noapte</div><div class="stat-value night-color" id="night-shifts">0</div></div>
+        </div>
+        <p class="footnote"><strong>Modelul de lucru:</strong> prima săptămână — luni, joi, sâmbătă, duminică; a doua — marți, miercuri, vineri. Următoarele două săptămâni repetă modelul pentru turele de noapte.</p>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const STORAGE_KEY = "shift-calendar-schedule-v1";
+      const MONTHS = ["Ianuarie", "Februarie", "Martie", "Aprilie", "Mai", "Iunie", "Iulie", "August", "Septembrie", "Octombrie", "Noiembrie", "Decembrie"];
+      const DAY_SLOTS = [0, 3, 5, 6, 8, 9, 11];
+      const WORK_SLOTS = [...DAY_SLOTS, ...DAY_SLOTS.map((slot) => slot + 14)];
+      const $ = (id) => document.getElementById(id);
+      const daySelect = $("day-select");
+      const monthSelect = $("month-select");
+      const yearSelect = $("year-select");
+      const grid = $("calendar-grid");
+      const message = $("message");
+      const today = new Date();
+      const todayKey = toKey(today.getFullYear(), today.getMonth(), today.getDate());
+      let selectedDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+      let schedule = loadSchedule();
+
+      function toKey(year, month, day) {
+        return `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      }
+
+      function loadSchedule() {
+        try {
+          const value = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+          if (!value || Array.isArray(value) || typeof value !== "object") return {};
+          return Object.fromEntries(Object.entries(value).filter(([key, shift]) =>
+            /^\d{4}-\d{2}-\d{2}$/.test(key) && (shift === "day" || shift === "night")
+          ));
+        } catch (error) {
+          message.textContent = "Programul salvat nu a putut fi citit din acest browser.";
+          message.classList.add("error");
+          return {};
+        }
+      }
+
+      function persistSchedule() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(schedule));
+          return true;
+        } catch (error) {
+          showMessage("Programul nu a putut fi salvat. Verifică setările de stocare ale browserului.", true);
+          return false;
+        }
+      }
+
+      function showMessage(text, isError = false) {
+        message.textContent = text;
+        message.classList.toggle("error", isError);
+      }
+
+      function selectedShift() {
+        return document.querySelector('input[name="shift"]:checked').value;
+      }
+
+      function selectedScope() {
+        return document.querySelector('input[name="scope"]:checked').value;
+      }
+
+      function keyForSelectedDate() {
+        return toKey(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate());
+      }
+
+      function syncDateControls() {
+        const year = selectedDate.getFullYear();
+        const month = selectedDate.getMonth();
+        const day = selectedDate.getDate();
+        const daysInMonth = new Date(year, month + 1, 0).getDate();
+        daySelect.innerHTML = "";
+        for (let value = 1; value <= daysInMonth; value += 1) {
+          daySelect.add(new Option(String(value), String(value)));
+        }
+        if (![...yearSelect.options].some((option) => option.value === String(year))) {
+          yearSelect.add(new Option(String(year), String(year)));
+        }
+        daySelect.value = String(day);
+        monthSelect.value = String(month);
+        yearSelect.value = String(year);
+      }
+
+      function initializeControls() {
+        MONTHS.forEach((name, index) => monthSelect.add(new Option(name, String(index))));
+        for (let year = today.getFullYear() - 8; year <= today.getFullYear() + 8; year += 1) {
+          yearSelect.add(new Option(String(year), String(year)));
+        }
+        syncDateControls();
+      }
+
+      function formatDate(date, options) {
+        return new Intl.DateTimeFormat("ro-RO", options).format(date);
+      }
+
+      function render() {
+        syncDateControls();
+        const year = selectedDate.getFullYear();
+        const month = selectedDate.getMonth();
+        $("calendar-title").textContent = `${MONTHS[month]} ${year}`;
+        $("selected-date-label").textContent = `Ziua de referință: ${formatDate(selectedDate, { weekday: "long", day: "numeric", month: "long" })}`;
+
+        const firstWeekday = (new Date(year, month, 1).getDay() + 6) % 7;
+        const daysInMonth = new Date(year, month + 1, 0).getDate();
+        const cellCount = Math.ceil((firstWeekday + daysInMonth) / 7) * 7;
+        const startDate = new Date(year, month, 1 - firstWeekday);
+        grid.replaceChildren();
+
+        let total = 0;
+        let dayCount = 0;
+        let nightCount = 0;
+        for (let index = 0; index < cellCount; index += 1) {
+          const date = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + index);
+          const key = toKey(date.getFullYear(), date.getMonth(), date.getDate());
+          const shift = schedule[key];
+          const inMonth = date.getMonth() === month;
+          if (inMonth && shift) {
+            total += 1;
+            if (shift === "day") dayCount += 1;
+            else nightCount += 1;
+          }
+
+          const cell = document.createElement("button");
+          cell.type = "button";
+          cell.className = "day-cell";
+          cell.setAttribute("role", "gridcell");
+          cell.setAttribute("aria-label", `${formatDate(date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}${shift ? `, tura de ${shift === "day" ? "zi" : "noapte"}` : ", liber"}`);
+          if (!inMonth) cell.classList.add("outside");
+          if (key === todayKey) cell.classList.add("today");
+          if (key === keyForSelectedDate()) cell.classList.add("selected");
+          const number = document.createElement("span");
+          number.className = "day-number";
+          number.textContent = String(date.getDate());
+          cell.append(number);
+
+          if (shift) {
+            const badge = document.createElement("span");
+            badge.className = `shift-badge ${shift}`;
+            badge.textContent = shift === "day" ? "Zi · 12h" : "Noapte · 12h";
+            cell.append(badge);
+          } else if (inMonth) {
+            const off = document.createElement("span");
+            off.className = "off-label";
+            off.textContent = "Liber";
+            cell.append(off);
+          }
+
+          cell.addEventListener("click", () => {
+            selectedDate = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+            showMessage("");
+            render();
+          });
+          grid.append(cell);
+        }
+        $("total-shifts").textContent = String(total);
+        $("day-shifts").textContent = String(dayCount);
+        $("night-shifts").textContent = String(nightCount);
+      }
+
+      function generateSchedule() {
+        const shift = selectedShift();
+        const scope = selectedScope();
+        const weekday = (selectedDate.getDay() + 6) % 7;
+        const weekOneSlotByWeekday = [0, 8, 9, 3, 11, 5, 6];
+        const selectedSlot = weekOneSlotByWeekday[weekday] + (shift === "night" ? 14 : 0);
+
+        const targetYear = selectedDate.getFullYear();
+        const targetMonth = selectedDate.getMonth();
+        const start = scope === "year" ? new Date(targetYear, 0, 1) : new Date(targetYear, targetMonth, 1);
+        const end = scope === "year" ? new Date(targetYear + 1, 0, 1) : new Date(targetYear, targetMonth + 1, 1);
+        const startKey = toKey(start.getFullYear(), start.getMonth(), start.getDate());
+        const endKey = toKey(end.getFullYear(), end.getMonth(), end.getDate());
+        const updated = { ...schedule };
+        Object.keys(updated).forEach((key) => {
+          if (key >= startKey && key < endKey) delete updated[key];
+        });
+
+        for (let date = new Date(start); date < end; date.setDate(date.getDate() + 1)) {
+          const daysFromAnchor = Math.round((Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) -
+            Date.UTC(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate())) / 86400000);
+          const cycleSlot = ((selectedSlot + daysFromAnchor) % 28 + 28) % 28;
+          if (WORK_SLOTS.includes(cycleSlot)) {
+            updated[toKey(date.getFullYear(), date.getMonth(), date.getDate())] = cycleSlot < 14 ? "day" : "night";
+          }
+        }
+
+        const previous = schedule;
+        schedule = updated;
+        if (!persistSchedule()) {
+          schedule = previous;
+          render();
+          return;
+        }
+
+        const generatedCount = Object.keys(updated).filter((key) => key >= startKey && key < endKey).length;
+        showMessage(`Program generat pentru ${scope === "year" ? "tot anul" : MONTHS[targetMonth]}: ${generatedCount} ture.`);
+        render();
+      }
+
+      function changeDisplayedDate(year, month, day = selectedDate.getDate()) {
+        const safeDay = Math.min(day, new Date(year, month + 1, 0).getDate());
+        selectedDate = new Date(year, month, safeDay);
+        showMessage("");
+        render();
+      }
+
+      daySelect.addEventListener("change", () => changeDisplayedDate(selectedDate.getFullYear(), selectedDate.getMonth(), Number(daySelect.value)));
+      monthSelect.addEventListener("change", () => changeDisplayedDate(selectedDate.getFullYear(), Number(monthSelect.value)));
+      yearSelect.addEventListener("change", () => changeDisplayedDate(Number(yearSelect.value), selectedDate.getMonth()));
+      document.querySelectorAll('input[name="shift"], input[name="scope"]').forEach((input) =>
+        input.addEventListener("change", () => showMessage(""))
+      );
+      $("generate-button").addEventListener("click", generateSchedule);
+      $("previous-month").addEventListener("click", () => changeDisplayedDate(selectedDate.getFullYear(), selectedDate.getMonth() - 1));
+      $("next-month").addEventListener("click", () => changeDisplayedDate(selectedDate.getFullYear(), selectedDate.getMonth() + 1));
+      $("today-button").addEventListener("click", () => {
+        selectedDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+        showMessage("");
+        render();
+      });
+
+      initializeControls();
+      render();
+    })();
+  </script>
+</body>
+</html>
