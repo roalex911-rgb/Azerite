@@ -411,8 +411,58 @@ class ShiftCalendarApp:
         header.grid_columnconfigure(0, weight=1)
         heading = tk.Frame(header, bg=COLORS["surface"])
         heading.grid(row=0, column=0, sticky="w")
-        self.month_title = self._label(heading, "", size=17, bold=True)
-        self.month_title.pack(anchor="w")
+        title_buttons = tk.Frame(heading, bg=COLORS["surface"])
+        title_buttons.pack(anchor="w")
+        self.month_button = tk.Button(
+            title_buttons,
+            text="",
+            command=self._show_month_menu,
+            bg=COLORS["surface"],
+            fg=COLORS["text"],
+            activebackground=COLORS["raised"],
+            activeforeground=COLORS["text"],
+            relief="flat",
+            borderwidth=0,
+            font=("TkDefaultFont", 17, "bold"),
+            cursor="hand2",
+            padx=4,
+            pady=0,
+        )
+        self.month_button.pack(side="left")
+        self.year_button = tk.Button(
+            title_buttons,
+            text="",
+            command=self._show_year_menu,
+            bg=COLORS["surface"],
+            fg=COLORS["text"],
+            activebackground=COLORS["raised"],
+            activeforeground=COLORS["text"],
+            relief="flat",
+            borderwidth=0,
+            font=("TkDefaultFont", 17, "bold"),
+            cursor="hand2",
+            padx=4,
+            pady=0,
+        )
+        self.year_button.pack(side="left")
+        self.month_menu = tk.Menu(
+            self.month_button,
+            tearoff=False,
+            bg=COLORS["raised"],
+            fg=COLORS["text"],
+            activebackground=COLORS["border"],
+            activeforeground=COLORS["text"],
+        )
+        for month, name in enumerate(MONTHS, start=1):
+            self.month_menu.add_command(label=name, command=lambda value=month: self._select_month(value))
+        self.year_menu = tk.Menu(
+            self.year_button,
+            tearoff=False,
+            bg=COLORS["raised"],
+            fg=COLORS["text"],
+            activebackground=COLORS["border"],
+            activeforeground=COLORS["text"],
+        )
         self.selected_title = self._label(heading, "", size=9, color=COLORS["muted"])
         self.selected_title.pack(anchor="w", pady=(4, 0))
 
@@ -468,6 +518,38 @@ class ShiftCalendarApp:
             pady=6,
         )
 
+    def _show_month_menu(self):
+        try:
+            self.month_menu.tk_popup(
+                self.month_button.winfo_rootx(),
+                self.month_button.winfo_rooty() + self.month_button.winfo_height(),
+            )
+        finally:
+            self.month_menu.grab_release()
+
+    def _show_year_menu(self):
+        if self.year_menu.index(tk.END) is not None:
+            self.year_menu.delete(0, tk.END)
+        for year in range(self.selected_date.year - 8, self.selected_date.year + 9):
+            self.year_menu.add_command(label=str(year), command=lambda value=year: self._select_year(value))
+        try:
+            self.year_menu.tk_popup(
+                self.year_button.winfo_rootx(),
+                self.year_button.winfo_rooty() + self.year_button.winfo_height(),
+            )
+        finally:
+            self.year_menu.grab_release()
+
+    def _select_month(self, month):
+        selected = self.selected_date
+        days = (date(selected.year + (month == 12), month % 12 + 1, 1) - timedelta(days=1)).day
+        self._set_date(date(selected.year, month, min(selected.day, days)))
+
+    def _select_year(self, year):
+        selected = self.selected_date
+        days = (date(year + (selected.month == 12), selected.month % 12 + 1, 1) - timedelta(days=1)).day
+        self._set_date(date(year, selected.month, min(selected.day, days)))
+
     def _sync_date_controls(self):
         selected = self.selected_date
         days = (date(selected.year + (selected.month == 12), selected.month % 12 + 1, 1) - timedelta(days=1)).day
@@ -512,7 +594,8 @@ class ShiftCalendarApp:
 
     def _render_calendar(self):
         selected = self.selected_date
-        self.month_title.configure(text=f"{MONTHS[selected.month - 1]} {selected.year}")
+        self.month_button.configure(text=f"{MONTHS[selected.month - 1]} ▾")
+        self.year_button.configure(text=f"{selected.year} ▾")
         weekday_name = ("luni", "marți", "miercuri", "joi", "vineri", "sâmbătă", "duminică")[selected.weekday()]
         self.selected_title.configure(text=f"Ziua de referință: {weekday_name}, {selected.day} {MONTHS[selected.month - 1]}")
 
@@ -615,7 +698,7 @@ class ShiftCalendarApp:
             self._label(card, value, size=14, color=color, bold=True, bg=COLORS["raised"]).pack(anchor="w", pady=(3, 0))
 
     def _render_leave_summary(self):
-        summary = annual_leave_summary(date.today().year, self.vacations)
+        summary = annual_leave_summary(self.selected_date.year, self.vacations)
         for key, label in self.leave_stat_labels.items():
             label.configure(text=str(summary[key]))
 
