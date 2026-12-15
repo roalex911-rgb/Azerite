@@ -1,8 +1,0 @@
-[Desktop Entry]
-Version=1.0
-Type=Application
-Name=Calendarul turelor
-Comment=Deschide calendarul turelor de lucru
-Exec=sh -c "exec python3 \"$(dirname \"$1\")/run-calendar.py\"" -- %k
-Terminal=false
-Categories=Office;Calendar;

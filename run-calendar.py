@@ -6,9 +6,17 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import tempfile
-import tkinter as tk
-from tkinter import ttk
+
+try:
+    import tkinter as tk
+    from tkinter import ttk
+except ModuleNotFoundError as error:
+    if error.name not in ("tkinter", "_tkinter"):
+        raise
+    tk = None
+    ttk = None
 
 
 MONTHS = (
@@ -476,6 +484,16 @@ class ShiftCalendarApp:
 
 
 def main():
+    if tk is None:
+        print(
+            "Calendarul are nevoie de Tkinter pentru interfața desktop.\n"
+            "Pe Bazzite, instalează-l din terminal cu:\n"
+            "  sudo rpm-ostree install python3-tkinter\n"
+            "Apoi repornește sistemul și deschide din nou run-calendar.py.",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+
     root = tk.Tk()
     ShiftCalendarApp(root)
     root.mainloop()
