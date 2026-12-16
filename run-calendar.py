@@ -272,6 +272,7 @@ class ShiftCalendarApp:
         self.month_var = tk.StringVar()
         self.year_var = tk.StringVar()
         self.message_var = tk.StringVar(value=load_message)
+        self._holiday_tooltip = None
 
         self._configure_styles()
         self._build_layout()
@@ -666,6 +667,28 @@ class ShiftCalendarApp:
     def _go_today(self):
         self._set_date(date.today())
 
+    def _show_holiday_tooltip(self, event, holiday_name):
+        self._hide_holiday_tooltip()
+        tooltip = tk.Toplevel(self.root)
+        tooltip.wm_overrideredirect(True)
+        tooltip.configure(bg=COLORS["holiday"])
+        self._label(
+            tooltip,
+            holiday_name,
+            size=9,
+            color="#332812",
+            bg=COLORS["holiday"],
+            padx=8,
+            pady=4,
+        ).pack()
+        tooltip.geometry(f"+{event.x_root + 12}+{event.y_root + 12}")
+        self._holiday_tooltip = tooltip
+
+    def _hide_holiday_tooltip(self, _event=None):
+        if self._holiday_tooltip is not None:
+            self._holiday_tooltip.destroy()
+            self._holiday_tooltip = None
+
     def _previous_month(self):
         year, month = self.selected_date.year, self.selected_date.month - 1
         if month == 0:
@@ -681,6 +704,7 @@ class ShiftCalendarApp:
         self._set_date(date(year, month, day))
 
     def _render_calendar(self):
+        self._hide_holiday_tooltip()
         selected = self.selected_date
         holidays = {}
         for holiday_year in range(selected.year - 1, selected.year + 2):
@@ -737,11 +761,6 @@ class ShiftCalendarApp:
                 foreground = COLORS["off"] if not in_month else COLORS["text"]
                 label = "Liber" if in_month else ""
 
-            if holiday_name:
-                label = "Liber legal" if label == "Liber" else f"{label}\nLiber legal".strip()
-                background = "#3b3426"
-                foreground = COLORS["holiday"]
-
             if is_selected:
                 background = "#254438"
                 foreground = COLORS["green"]
@@ -749,8 +768,12 @@ class ShiftCalendarApp:
                 background = "#303844"
 
             text = f"{current.day}\n{label}" if label else str(current.day)
+            cell = tk.Frame(self.days_frame, bg=background)
+            cell.grid(row=index // 7, column=index % 7, sticky="nsew", padx=2, pady=2)
+            cell.grid_columnconfigure(0, weight=1)
+            cell.grid_rowconfigure(0, weight=1)
             button = tk.Button(
-                self.days_frame,
+                cell,
                 text=text,
                 command=lambda value=current: self._set_date(value),
                 anchor="nw",
@@ -769,7 +792,28 @@ class ShiftCalendarApp:
             )
             if not in_month and not shift and key not in self.vacations and not holiday_name:
                 button.configure(fg=COLORS["off"])
-            button.grid(row=index // 7, column=index % 7, sticky="nsew", padx=2, pady=2)
+            button.grid(row=0, column=0, sticky="nsew")
+            if holiday_name:
+                holiday_label = tk.Label(
+                    cell,
+                    text="Liber legal",
+                    bg=COLORS["holiday"],
+                    fg="#332812",
+                    font=("TkDefaultFont", 8, "bold"),
+                    cursor="hand2",
+                    padx=2,
+                    pady=1,
+                )
+                holiday_label.grid(row=1, column=0, sticky="ew")
+                holiday_label.bind(
+                    "<Enter>",
+                    lambda event, reason=holiday_name: self._show_holiday_tooltip(event, reason),
+                )
+                holiday_label.bind("<Leave>", self._hide_holiday_tooltip)
+                holiday_label.bind(
+                    "<Button-1>",
+                    lambda _event, value=current: self._set_date(value),
+                )
 
         self._render_summary(totals)
         self._render_leave_summary()
