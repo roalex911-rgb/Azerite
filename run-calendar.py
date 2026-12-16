@@ -959,7 +959,16 @@ class ShiftCalendarApp:
         self.selected_title.configure(text=selected_title)
 
         first_day = date(selected.year, selected.month, 1)
-        start_day = first_day - timedelta(days=first_day.weekday())
+        next_month = date(
+            selected.year + (selected.month == 12),
+            selected.month % 12 + 1,
+            1,
+        )
+        days_in_month = (next_month - timedelta(days=1)).day
+        first_weekday = first_day.weekday()
+        visible_weeks = (first_weekday + days_in_month + 6) // 7
+        for row in range(6):
+            self.days_frame.grid_rowconfigure(row, weight=1 if row < visible_weeks else 0, uniform="week")
         today = date.today().isoformat()
         totals = monthly_shift_summary(selected.year, selected.month, self.schedule, self.vacations)
         totals["vacation"] = sum(
@@ -968,12 +977,12 @@ class ShiftCalendarApp:
             if key.startswith(f"{selected.year:04d}-{selected.month:02d}-")
         )
 
-        for index in range(42):
-            current = start_day + timedelta(days=index)
+        for day_offset in range(days_in_month):
+            current = date(selected.year, selected.month, day_offset + 1)
+            calendar_position = first_weekday + day_offset
             key = current.isoformat()
             shift = self.schedule.get(key)
             holiday_name = holidays.get(current)
-            in_month = current.month == selected.month
             is_selected = current == selected
             if key in self.vacations:
                 background, foreground = "#263b32", COLORS["green"]
@@ -988,9 +997,8 @@ class ShiftCalendarApp:
                 background, foreground = "#20362f", COLORS["green"]
                 label = "Dată aleasă"
             else:
-                background = COLORS["raised"] if in_month else COLORS["surface"]
-                foreground = COLORS["off"] if not in_month else COLORS["text"]
-                label = "Liber" if in_month else ""
+                background, foreground = COLORS["raised"], COLORS["text"]
+                label = "Liber"
 
             if is_selected:
                 background = "#254438"
@@ -999,19 +1007,16 @@ class ShiftCalendarApp:
                 background = "#303844"
 
             text = f"{current.day}\n{label}" if label else str(current.day)
-            if not in_month and not shift and key not in self.vacations and not holiday_name:
-                foreground = COLORS["off"]
 
-            if index == len(self._calendar_cells):
+            if day_offset == len(self._calendar_cells):
                 self._calendar_dates.append(current)
                 self._calendar_holidays.append(holiday_name)
                 cell = tk.Frame(self.days_frame, bg=background)
-                cell.grid(row=index // 7, column=index % 7, sticky="nsew", padx=2, pady=2)
                 cell.grid_columnconfigure(0, weight=1)
                 cell.grid_rowconfigure(0, weight=1)
                 button = tk.Button(
                     cell,
-                    command=lambda cell_index=index: self._select_calendar_cell(cell_index),
+                    command=lambda cell_index=day_offset: self._select_calendar_cell(cell_index),
                     anchor="nw",
                     justify="left",
                     activebackground="#354354",
@@ -1037,20 +1042,27 @@ class ShiftCalendarApp:
                 )
                 holiday_label.bind(
                     "<Enter>",
-                    lambda event, cell_index=index: self._show_calendar_holiday_tooltip(event, cell_index),
+                    lambda event, cell_index=day_offset: self._show_calendar_holiday_tooltip(event, cell_index),
                 )
                 holiday_label.bind("<Leave>", self._hide_holiday_tooltip)
                 holiday_label.bind(
                     "<Button-1>",
-                    lambda _event, cell_index=index: self._select_calendar_cell(cell_index),
+                    lambda _event, cell_index=day_offset: self._select_calendar_cell(cell_index),
                 )
                 self._calendar_cells.append((cell, button, holiday_label))
             else:
-                cell, button, holiday_label = self._calendar_cells[index]
-                self._calendar_dates[index] = current
-                self._calendar_holidays[index] = holiday_name
+                cell, button, holiday_label = self._calendar_cells[day_offset]
+                self._calendar_dates[day_offset] = current
+                self._calendar_holidays[day_offset] = holiday_name
 
             cell.configure(bg=background)
+            cell.grid(
+                row=calendar_position // 7,
+                column=calendar_position % 7,
+                sticky="nsew",
+                padx=2,
+                pady=2,
+            )
             button.configure(
                 text=text,
                 bg=background,
@@ -1060,6 +1072,10 @@ class ShiftCalendarApp:
                 holiday_label.grid(row=1, column=0, sticky="ew")
             elif holiday_label.winfo_manager() == "grid":
                 holiday_label.grid_remove()
+
+        for cell, _, _ in self._calendar_cells[days_in_month:]:
+            if cell.winfo_manager() == "grid":
+                cell.grid_remove()
 
         self._render_summary(totals)
         self._render_leave_summary()
