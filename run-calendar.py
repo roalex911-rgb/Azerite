@@ -273,6 +273,8 @@ class ShiftCalendarApp:
         self.year_var = tk.StringVar()
         self.message_var = tk.StringVar(value=load_message)
         self._holiday_tooltip = None
+        self._calendar_cells = []
+        self._summary_value_labels = []
 
         self._configure_styles()
         self._build_layout()
@@ -717,9 +719,6 @@ class ShiftCalendarApp:
             selected_title += f" · Liber legal: {holidays[selected]}"
         self.selected_title.configure(text=selected_title)
 
-        for child in self.days_frame.winfo_children():
-            child.destroy()
-
         first_day = date(selected.year, selected.month, 1)
         start_day = first_day - timedelta(days=first_day.weekday())
         today = date.today().isoformat()
@@ -768,32 +767,29 @@ class ShiftCalendarApp:
                 background = "#303844"
 
             text = f"{current.day}\n{label}" if label else str(current.day)
-            cell = tk.Frame(self.days_frame, bg=background)
-            cell.grid(row=index // 7, column=index % 7, sticky="nsew", padx=2, pady=2)
-            cell.grid_columnconfigure(0, weight=1)
-            cell.grid_rowconfigure(0, weight=1)
-            button = tk.Button(
-                cell,
-                text=text,
-                command=lambda value=current: self._set_date(value),
-                anchor="nw",
-                justify="left",
-                bg=background,
-                fg=foreground,
-                activebackground="#354354",
-                activeforeground=COLORS["text"],
-                disabledforeground=COLORS["off"],
-                relief="flat",
-                borderwidth=0,
-                padx=8,
-                pady=6,
-                font=("TkDefaultFont", 9, "bold"),
-                cursor="hand2",
-            )
             if not in_month and not shift and key not in self.vacations and not holiday_name:
-                button.configure(fg=COLORS["off"])
-            button.grid(row=0, column=0, sticky="nsew")
-            if holiday_name:
+                foreground = COLORS["off"]
+
+            if index == len(self._calendar_cells):
+                cell = tk.Frame(self.days_frame, bg=background)
+                cell.grid(row=index // 7, column=index % 7, sticky="nsew", padx=2, pady=2)
+                cell.grid_columnconfigure(0, weight=1)
+                cell.grid_rowconfigure(0, weight=1)
+                button = tk.Button(
+                    cell,
+                    anchor="nw",
+                    justify="left",
+                    activebackground="#354354",
+                    activeforeground=COLORS["text"],
+                    disabledforeground=COLORS["off"],
+                    relief="flat",
+                    borderwidth=0,
+                    padx=8,
+                    pady=6,
+                    font=("TkDefaultFont", 9, "bold"),
+                    cursor="hand2",
+                )
+                button.grid(row=0, column=0, sticky="nsew")
                 holiday_label = tk.Label(
                     cell,
                     text="Liber legal",
@@ -804,6 +800,18 @@ class ShiftCalendarApp:
                     padx=2,
                     pady=1,
                 )
+                self._calendar_cells.append((cell, button, holiday_label))
+            else:
+                cell, button, holiday_label = self._calendar_cells[index]
+
+            cell.configure(bg=background)
+            button.configure(
+                text=text,
+                command=lambda value=current: self._set_date(value),
+                bg=background,
+                fg=foreground,
+            )
+            if holiday_name:
                 holiday_label.grid(row=1, column=0, sticky="ew")
                 holiday_label.bind(
                     "<Enter>",
@@ -814,32 +822,38 @@ class ShiftCalendarApp:
                     "<Button-1>",
                     lambda _event, value=current: self._set_date(value),
                 )
+            elif holiday_label.winfo_manager() == "grid":
+                holiday_label.grid_remove()
 
         self._render_summary(totals)
         self._render_leave_summary()
 
     def _render_summary(self, totals):
-        for child in self.summary_frame.winfo_children():
-            child.destroy()
         summary = (
             ("Ture luna aceasta", str(totals["day"] + totals["night"]), COLORS["text"]),
             ("Ture de zi", str(totals["day"]), COLORS["blue"]),
             ("Ture de noapte", str(totals["night"]), COLORS["purple"]),
             ("Concedii luna aceasta", str(totals["vacation"]), COLORS["green"]),
         )
-        for column, (title, value, color) in enumerate(summary):
-            card = tk.Frame(self.summary_frame, bg=COLORS["raised"], padx=8, pady=8)
-            card.grid(row=0, column=column, sticky="ew", padx=(0 if column == 0 else 3, 3))
-            self._label(
-                card,
-                title,
-                size=8,
-                color=COLORS["muted"],
-                bg=COLORS["raised"],
-                wraplength=140,
-                justify="left",
-            ).pack(anchor="w")
-            self._label(card, value, size=14, color=color, bold=True, bg=COLORS["raised"]).pack(anchor="w", pady=(3, 0))
+        if not self._summary_value_labels:
+            for column, (title, value, color) in enumerate(summary):
+                card = tk.Frame(self.summary_frame, bg=COLORS["raised"], padx=8, pady=8)
+                card.grid(row=0, column=column, sticky="ew", padx=(0 if column == 0 else 3, 3))
+                self._label(
+                    card,
+                    title,
+                    size=8,
+                    color=COLORS["muted"],
+                    bg=COLORS["raised"],
+                    wraplength=140,
+                    justify="left",
+                ).pack(anchor="w")
+                value_label = self._label(card, value, size=14, color=color, bold=True, bg=COLORS["raised"])
+                value_label.pack(anchor="w", pady=(3, 0))
+                self._summary_value_labels.append(value_label)
+        else:
+            for label, (_, value, color) in zip(self._summary_value_labels, summary):
+                label.configure(text=value, fg=color)
 
     def _render_leave_summary(self):
         summary = annual_leave_summary(self.selected_date.year, self.vacations)
