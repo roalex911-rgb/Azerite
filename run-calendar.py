@@ -147,13 +147,15 @@ def annual_leave_summary(year, vacations, today=None):
     return summary
 
 
-def monthly_shift_summary(year, month, schedule):
+def monthly_shift_summary(year, month, schedule, vacations):
     month_prefix = f"{year:04d}-{month:02d}-"
     summary = {"day": 0, "night": 0, "day_hours": 0, "night_hours": 0}
     for key, shift in schedule.items():
         if not key.startswith(month_prefix):
             continue
         summary[shift] += 1
+        if key in vacations:
+            continue
         if shift == "day":
             summary["day_hours"] += 12
         elif shift == "night":
@@ -310,18 +312,6 @@ class ShiftCalendarApp:
             bordercolor=COLORS["border"],
             padding=7,
         )
-        style.configure("TNotebook", background=COLORS["surface"], borderwidth=0)
-        style.configure(
-            "TNotebook.Tab",
-            background=COLORS["raised"],
-            foreground=COLORS["muted"],
-            padding=(7, 7),
-        )
-        style.map(
-            "TNotebook.Tab",
-            background=[("selected", COLORS["surface"])],
-            foreground=[("selected", COLORS["green"])],
-        )
         style.map(
             "TCombobox",
             fieldbackground=[("readonly", "#151c25")],
@@ -359,14 +349,51 @@ class ShiftCalendarApp:
         controls = tk.Frame(content, bg=COLORS["surface"], padx=10, pady=12, width=330)
         controls.grid(row=0, column=0, sticky="nsw", padx=(0, 16))
         controls.grid_propagate(False)
-        self.tabs = ttk.Notebook(controls)
-        self.tabs.pack(fill="both", expand=True)
-        schedule_tab = tk.Frame(self.tabs, bg=COLORS["surface"], padx=10, pady=12)
-        vacation_tab = tk.Frame(self.tabs, bg=COLORS["surface"], padx=10, pady=12)
-        work_hours_tab = tk.Frame(self.tabs, bg=COLORS["surface"], padx=10, pady=12)
-        self.tabs.add(schedule_tab, text="Configurează programul")
-        self.tabs.add(vacation_tab, text="Programare concediu")
-        self.tabs.add(work_hours_tab, text="Ore lucrate")
+        tab_container = tk.Frame(controls, bg=COLORS["surface"])
+        tab_container.pack(fill="both", expand=True)
+        tab_bar = tk.Frame(tab_container, bg=COLORS["surface"])
+        tab_bar.pack(fill="x")
+        tab_content = tk.Frame(tab_container, bg=COLORS["surface"])
+        tab_content.pack(fill="both", expand=True, pady=(8, 0))
+
+        schedule_tab = tk.Frame(tab_content, bg=COLORS["surface"], padx=10, pady=12)
+        vacation_tab = tk.Frame(tab_content, bg=COLORS["surface"], padx=10, pady=12)
+        work_hours_tab = tk.Frame(tab_content, bg=COLORS["surface"], padx=10, pady=12)
+        self.tab_frames = {
+            "vacation": vacation_tab,
+            "work_hours": work_hours_tab,
+            "schedule": schedule_tab,
+        }
+        for frame in self.tab_frames.values():
+            frame.grid(row=0, column=0, sticky="nsew")
+        tab_content.grid_rowconfigure(0, weight=1)
+        tab_content.grid_columnconfigure(0, weight=1)
+
+        self.tab_buttons = {}
+        for key, title in (
+            ("vacation", "Programare concediu"),
+            ("work_hours", "Ore lucrate"),
+            ("schedule", "Configurează programul"),
+        ):
+            button = tk.Button(
+                tab_bar,
+                text=title,
+                command=lambda tab_key=key: self._select_tab(tab_key),
+                anchor="w",
+                bg=COLORS["raised"],
+                fg=COLORS["muted"],
+                activebackground=COLORS["raised"],
+                activeforeground=COLORS["green"],
+                relief="flat",
+                borderwidth=0,
+                font=("TkDefaultFont", 9, "bold"),
+                cursor="hand2",
+                padx=9,
+                pady=7,
+            )
+            button.pack(fill="x", pady=1)
+            self.tab_buttons[key] = button
+        self._select_tab("schedule")
 
         self._label(schedule_tab, "DATA DE REFERINȚĂ", size=9, color=COLORS["muted"]).pack(anchor="w", pady=(0, 7))
         date_row = tk.Frame(schedule_tab, bg=COLORS["surface"])
@@ -550,6 +577,15 @@ class ShiftCalendarApp:
         self._label(labels, title, size=10, bold=True, bg=COLORS["raised"]).pack(anchor="w")
         if subtitle:
             self._label(labels, subtitle, size=8, color=COLORS["muted"], bg=COLORS["raised"]).pack(anchor="w", pady=(2, 0))
+
+    def _select_tab(self, tab_key):
+        self.tab_frames[tab_key].tkraise()
+        for key, button in self.tab_buttons.items():
+            selected = key == tab_key
+            button.configure(
+                bg=COLORS["surface"] if selected else COLORS["raised"],
+                fg=COLORS["green"] if selected else COLORS["muted"],
+            )
 
     def _build_calendar(self, parent):
         header = tk.Frame(parent, bg=COLORS["surface"])
@@ -785,7 +821,7 @@ class ShiftCalendarApp:
         first_day = date(selected.year, selected.month, 1)
         start_day = first_day - timedelta(days=first_day.weekday())
         today = date.today().isoformat()
-        totals = monthly_shift_summary(selected.year, selected.month, self.schedule)
+        totals = monthly_shift_summary(selected.year, selected.month, self.schedule, self.vacations)
         totals["vacation"] = sum(
             1
             for key in self.vacations
