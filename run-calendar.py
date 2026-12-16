@@ -283,17 +283,19 @@ def write_vacation_report(path, year, vacations):
         if leave_date.year == year:
             month_dates[leave_date.month].append(leave_date)
 
-    rows = [("Luna", "Data concediului", "Ziua săptămânii")]
     weekdays = ("luni", "marți", "miercuri", "joi", "vineri", "sâmbătă", "duminică")
+    worksheets = []
     for month, month_name in enumerate(MONTHS, start=1):
         leave_dates = sorted(month_dates[month])
         if leave_dates:
+            rows = [("Data concediului", "Ziua săptămânii")]
             rows.extend(
-                (month_name, leave_date.isoformat(), weekdays[leave_date.weekday()])
+                (leave_date.isoformat(), weekdays[leave_date.weekday()])
                 for leave_date in leave_dates
             )
-        else:
-            rows.append((month_name, "Fără zile CO", ""))
+            worksheets.append((month_name, rows))
+    if not worksheets:
+        worksheets.append(("Info", [("Raport concedii",), (f"Nu există zile CO în {year}.",)]))
 
     main_ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
     document_rel_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -326,14 +328,15 @@ def write_vacation_report(path, year, vacations):
             "ContentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
         },
     )
-    ET.SubElement(
-        content_types,
-        tag(content_types_ns, "Override"),
-        {
-            "PartName": "/xl/worksheets/sheet1.xml",
-            "ContentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml",
-        },
-    )
+    for index, _ in enumerate(worksheets, start=1):
+        ET.SubElement(
+            content_types,
+            tag(content_types_ns, "Override"),
+            {
+                "PartName": f"/xl/worksheets/sheet{index}.xml",
+                "ContentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml",
+            },
+        )
 
     package_relationships = ET.Element(tag(package_rel_ns, "Relationships"))
     ET.SubElement(
@@ -348,32 +351,28 @@ def write_vacation_report(path, year, vacations):
 
     workbook = ET.Element(tag(main_ns, "workbook"))
     sheets = ET.SubElement(workbook, tag(main_ns, "sheets"))
-    ET.SubElement(
-        sheets,
-        tag(main_ns, "sheet"),
-        {"name": "Concedii", "sheetId": "1", tag(document_rel_ns, "id"): "rId1"},
-    )
+    for index, (sheet_name, _) in enumerate(worksheets, start=1):
+        ET.SubElement(
+            sheets,
+            tag(main_ns, "sheet"),
+            {
+                "name": sheet_name,
+                "sheetId": str(index),
+                tag(document_rel_ns, "id"): f"rId{index}",
+            },
+        )
 
     workbook_relationships = ET.Element(tag(package_rel_ns, "Relationships"))
-    ET.SubElement(
-        workbook_relationships,
-        tag(package_rel_ns, "Relationship"),
-        {
-            "Id": "rId1",
-            "Type": f"{document_rel_ns}/worksheet",
-            "Target": "worksheets/sheet1.xml",
-        },
-    )
-
-    worksheet = ET.Element(tag(main_ns, "worksheet"))
-    sheet_data = ET.SubElement(worksheet, tag(main_ns, "sheetData"))
-    for row_index, values in enumerate(rows, start=1):
-        row = ET.SubElement(sheet_data, tag(main_ns, "row"), {"r": str(row_index)})
-        for column_index, value in enumerate(values):
-            cell_reference = f"{chr(ord('A') + column_index)}{row_index}"
-            cell = ET.SubElement(row, tag(main_ns, "c"), {"r": cell_reference, "t": "inlineStr"})
-            inline_string = ET.SubElement(cell, tag(main_ns, "is"))
-            ET.SubElement(inline_string, tag(main_ns, "t")).text = value
+    for index, _ in enumerate(worksheets, start=1):
+        ET.SubElement(
+            workbook_relationships,
+            tag(package_rel_ns, "Relationship"),
+            {
+                "Id": f"rId{index}",
+                "Type": f"{document_rel_ns}/worksheet",
+                "Target": f"worksheets/sheet{index}.xml",
+            },
+        )
 
     workbook_buffer = io.BytesIO()
     with zipfile.ZipFile(workbook_buffer, "w", compression=zipfile.ZIP_DEFLATED) as workbook_file:
@@ -384,10 +383,20 @@ def write_vacation_report(path, year, vacations):
             "xl/_rels/workbook.xml.rels",
             ET.tostring(workbook_relationships, encoding="utf-8", xml_declaration=True),
         )
-        workbook_file.writestr(
-            "xl/worksheets/sheet1.xml",
-            ET.tostring(worksheet, encoding="utf-8", xml_declaration=True),
-        )
+        for index, (_, rows) in enumerate(worksheets, start=1):
+            worksheet = ET.Element(tag(main_ns, "worksheet"))
+            sheet_data = ET.SubElement(worksheet, tag(main_ns, "sheetData"))
+            for row_index, values in enumerate(rows, start=1):
+                row = ET.SubElement(sheet_data, tag(main_ns, "row"), {"r": str(row_index)})
+                for column_index, value in enumerate(values):
+                    cell_reference = f"{chr(ord('A') + column_index)}{row_index}"
+                    cell = ET.SubElement(row, tag(main_ns, "c"), {"r": cell_reference, "t": "inlineStr"})
+                    inline_string = ET.SubElement(cell, tag(main_ns, "is"))
+                    ET.SubElement(inline_string, tag(main_ns, "t")).text = value
+            workbook_file.writestr(
+                f"xl/worksheets/sheet{index}.xml",
+                ET.tostring(worksheet, encoding="utf-8", xml_declaration=True),
+            )
     _write_atomically(Path(path), workbook_buffer.getvalue())
 
 
