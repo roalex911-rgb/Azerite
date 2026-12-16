@@ -8,6 +8,9 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import threading
+
+import onedrive_backup
 
 try:
     import tkinter as tk
@@ -99,22 +102,22 @@ def annual_leave_summary(year, vacations, today=None):
     return summary
 
 
-def read_schedule():
-    if not DATA_FILE.exists():
-        return {}, set(), ""
+def _read_schedule_file(path):
+    if not path.exists():
+        return {}, set(), "missing"
     try:
-        stored = json.loads(DATA_FILE.read_text(encoding="utf-8"))
+        stored = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        return {}, set(), f"Programul salvat nu a putut fi citit: {error}"
+        return {}, set(), str(error)
 
     if not isinstance(stored, dict):
-        return {}, set(), "Fișierul cu programul salvat are un format invalid."
+        return {}, set(), "fișierul are un format invalid"
 
     if "schedule" in stored or "vacations" in stored:
         saved_schedule = stored.get("schedule", {})
         saved_vacations = stored.get("vacations", [])
         if not isinstance(saved_schedule, dict) or not isinstance(saved_vacations, list):
-            return {}, set(), "Fișierul cu programul salvat are un format invalid."
+            return {}, set(), "fișierul are un format invalid"
     else:
         saved_schedule = stored
         saved_vacations = []
@@ -140,31 +143,93 @@ def read_schedule():
     return schedule, vacations, ""
 
 
-def write_schedule(schedule, vacations):
-    DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
+def _write_atomically(path, contents):
+    path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=DATA_FILE.parent,
-            prefix="schedule-",
+            mode="wb",
+            dir=path.parent,
+            prefix=f"{path.stem}-",
             suffix=".tmp",
             delete=False,
         ) as temporary_file:
             temporary_path = Path(temporary_file.name)
-            json.dump(
-                {"schedule": schedule, "vacations": sorted(vacations)},
-                temporary_file,
-                ensure_ascii=False,
-                indent=2,
-            )
+            temporary_file.write(contents)
             temporary_file.flush()
             os.fsync(temporary_file.fileno())
-        os.replace(temporary_path, DATA_FILE)
+        os.replace(temporary_path, path)
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
+
+
+def read_schedule():
+    backup_file = DATA_FILE.with_name(f"{DATA_FILE.name}.bak")
+    schedule, vacations, primary_error = _read_schedule_file(DATA_FILE)
+    if not primary_error:
+        return schedule, vacations, ""
+
+    backup_schedule, backup_vacations, backup_error = _read_schedule_file(backup_file)
+    if not backup_error:
+        try:
+            _write_atomically(DATA_FILE, backup_file.read_bytes())
+        except OSError as error:
+            message = f"Programul a fost recuperat din copia de siguranță, dar fișierul principal nu a putut fi refăcut: {error}"
+        else:
+            message = "Programul a fost recuperat din copia de siguranță, iar fișierul principal a fost refăcut."
+        return backup_schedule, backup_vacations, message
+
+    if primary_error == "missing" and backup_error == "missing":
+        return {}, set(), ""
+    errors = []
+    if primary_error != "missing":
+        errors.append(f"fișier principal: {primary_error}")
+    if backup_error != "missing":
+        errors.append(f"copie de siguranță: {backup_error}")
+    return {}, set(), f"Programul salvat nu a putut fi citit ({'; '.join(errors)})."
+
+
+def write_schedule(schedule, vacations):
+    backup_file = DATA_FILE.with_name(f"{DATA_FILE.name}.bak")
+    contents = json.dumps(
+        {"schedule": schedule, "vacations": sorted(vacations)},
+        ensure_ascii=False,
+        indent=2,
+    ).encode("utf-8")
+    _, _, primary_error = _read_schedule_file(DATA_FILE)
+    _, _, backup_error = _read_schedule_file(backup_file)
+
+    if primary_error and backup_error and (primary_error != "missing" or backup_error != "missing"):
+        raise OSError("Nu există o copie validă; fișierele existente nu au fost suprascrise.")
+
+    if not primary_error:
+        _write_atomically(backup_file, DATA_FILE.read_bytes())
+    elif backup_error:
+        _write_atomically(backup_file, contents)
+    _write_atomically(DATA_FILE, contents)
+
+
+def _onedrive_settings_file():
+    return DATA_FILE.with_name("onedrive-settings.json")
+
+
+def read_onedrive_client_id():
+    settings_file = _onedrive_settings_file()
+    if not settings_file.exists():
+        return "", ""
+    try:
+        settings = json.loads(settings_file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        return "", f"Setările OneDrive nu au putut fi citite: {error}"
+    if not isinstance(settings, dict) or not isinstance(settings.get("client_id", ""), str):
+        return "", "Setările OneDrive au un format invalid."
+    return settings.get("client_id", ""), ""
+
+
+def write_onedrive_client_id(client_id):
+    settings = json.dumps({"client_id": client_id}, ensure_ascii=False, indent=2).encode("utf-8")
+    _write_atomically(_onedrive_settings_file(), settings)
 
 
 class ShiftCalendarApp:
@@ -176,6 +241,7 @@ class ShiftCalendarApp:
         self.root.configure(bg=COLORS["background"])
 
         self.schedule, self.vacations, load_message = read_schedule()
+        self.onedrive_client_id, self.onedrive_settings_error = read_onedrive_client_id()
         today = date.today()
         self.selected_date = today
         self.shift_var = tk.StringVar(value="day")
@@ -184,11 +250,16 @@ class ShiftCalendarApp:
         self.month_var = tk.StringVar()
         self.year_var = tk.StringVar()
         self.message_var = tk.StringVar(value=load_message)
+        self.onedrive_client_id_var = tk.StringVar(value=self.onedrive_client_id)
+        self.onedrive_status_var = tk.StringVar()
+        self.onedrive_sync_lock = threading.Lock()
 
         self._configure_styles()
         self._build_layout()
+        self._refresh_onedrive_status()
         self._sync_date_controls()
         self._render_calendar()
+        self._queue_onedrive_backup()
 
     def _configure_styles(self):
         style = ttk.Style(self.root)
@@ -199,6 +270,13 @@ class ShiftCalendarApp:
             background=COLORS["raised"],
             foreground=COLORS["text"],
             arrowcolor=COLORS["text"],
+            bordercolor=COLORS["border"],
+            padding=7,
+        )
+        style.configure(
+            "TEntry",
+            fieldbackground="#151c25",
+            foreground=COLORS["text"],
             bordercolor=COLORS["border"],
             padding=7,
         )
@@ -248,15 +326,17 @@ class ShiftCalendarApp:
         content.grid_columnconfigure(1, weight=1)
         content.grid_rowconfigure(0, weight=1)
 
-        controls = tk.Frame(content, bg=COLORS["surface"], padx=10, pady=12, width=330)
+        controls = tk.Frame(content, bg=COLORS["surface"], padx=10, pady=12, width=360)
         controls.grid(row=0, column=0, sticky="nsw", padx=(0, 16))
         controls.grid_propagate(False)
         self.tabs = ttk.Notebook(controls)
         self.tabs.pack(fill="both", expand=True)
         schedule_tab = tk.Frame(self.tabs, bg=COLORS["surface"], padx=10, pady=12)
         vacation_tab = tk.Frame(self.tabs, bg=COLORS["surface"], padx=10, pady=12)
+        onedrive_tab = tk.Frame(self.tabs, bg=COLORS["surface"], padx=10, pady=12)
         self.tabs.add(schedule_tab, text="Configurează programul")
         self.tabs.add(vacation_tab, text="Programare concediu")
+        self.tabs.add(onedrive_tab, text="OneDrive")
 
         self._label(schedule_tab, "DATA DE REFERINȚĂ", size=9, color=COLORS["muted"]).pack(anchor="w", pady=(0, 7))
         date_row = tk.Frame(schedule_tab, bg=COLORS["surface"])
@@ -366,6 +446,57 @@ class ShiftCalendarApp:
             pady=9,
         ).pack(fill="x", pady=(8, 0))
 
+        self._label(onedrive_tab, "Client ID Microsoft", size=9, color=COLORS["muted"]).pack(
+            anchor="w", pady=(0, 7)
+        )
+        ttk.Entry(onedrive_tab, textvariable=self.onedrive_client_id_var).pack(fill="x")
+        self._label(
+            onedrive_tab,
+            "În Microsoft Entra, înregistrează aplicația pentru conturi personale și organizaționale, activează "
+            "public client flows, adaugă redirectul desktop http://localhost și permisiunea delegată "
+            "Files.ReadWrite.AppFolder. Backupul apare în OneDrive/Apps; tokenul rămâne în keyring.",
+            size=8,
+            color=COLORS["muted"],
+            justify="left",
+            wraplength=250,
+        ).pack(anchor="w", pady=(10, 12))
+        tk.Button(
+            onedrive_tab,
+            text="Conectează OneDrive",
+            command=self._connect_onedrive,
+            bg=COLORS["green"],
+            fg="#10211c",
+            activebackground="#82ecc4",
+            activeforeground="#10211c",
+            relief="flat",
+            font=("TkDefaultFont", 9, "bold"),
+            cursor="hand2",
+            pady=9,
+        ).pack(fill="x")
+        tk.Button(
+            onedrive_tab,
+            text="Deconectează OneDrive",
+            command=self._disconnect_onedrive,
+            bg=COLORS["raised"],
+            fg=COLORS["text"],
+            activebackground=COLORS["border"],
+            activeforeground=COLORS["text"],
+            relief="flat",
+            font=("TkDefaultFont", 9, "bold"),
+            cursor="hand2",
+            pady=9,
+        ).pack(fill="x", pady=(8, 0))
+        self.onedrive_status_label = self._label(
+            onedrive_tab,
+            "",
+            size=8,
+            color=COLORS["muted"],
+            textvariable=self.onedrive_status_var,
+            justify="left",
+            wraplength=250,
+        )
+        self.onedrive_status_label.pack(anchor="w", pady=(12, 0))
+
         calendar = tk.Frame(content, bg=COLORS["surface"], padx=17, pady=17)
         calendar.grid(row=0, column=1, sticky="nsew")
         calendar.grid_columnconfigure(0, weight=1)
@@ -376,7 +507,7 @@ class ShiftCalendarApp:
             page,
             textvariable=self.message_var,
             bg=COLORS["background"],
-            fg=COLORS["green"],
+            fg="#ff9a9a" if "nu a putut" in self.message_var.get() else COLORS["green"],
             anchor="w",
             font=("TkDefaultFont", 9),
         )
@@ -706,6 +837,106 @@ class ShiftCalendarApp:
         self.message_var.set(text)
         self.status_label.configure(fg="#ff9a9a" if error else COLORS["green"])
 
+    def _set_onedrive_status(self, text, error=False):
+        self.onedrive_status_var.set(text)
+        self.onedrive_status_label.configure(fg="#ff9a9a" if error else COLORS["muted"])
+
+    def _refresh_onedrive_status(self):
+        if self.onedrive_settings_error:
+            self._set_onedrive_status(self.onedrive_settings_error, error=True)
+            return
+        if not self.onedrive_client_id:
+            self._set_onedrive_status("Introdu Client ID și conectează contul OneDrive.")
+            return
+        try:
+            refresh_token = onedrive_backup.get_refresh_token()
+        except RuntimeError as error:
+            self._set_onedrive_status(str(error), error=True)
+            return
+        if refresh_token:
+            self._set_onedrive_status("OneDrive este conectat. Backupul se sincronizează automat.")
+        else:
+            self._set_onedrive_status("Client ID salvat; contul OneDrive nu este conectat.")
+
+    def _connect_onedrive(self):
+        client_id = self.onedrive_client_id_var.get().strip()
+        if not client_id:
+            self._set_onedrive_status("Introdu Client ID-ul aplicației Microsoft.", error=True)
+            return
+        try:
+            onedrive_backup.get_refresh_token()
+        except RuntimeError as error:
+            self._set_onedrive_status(str(error), error=True)
+            return
+        try:
+            write_onedrive_client_id(client_id)
+        except OSError as error:
+            self._set_onedrive_status(f"Client ID-ul nu a putut fi salvat: {error}", error=True)
+            return
+
+        self.onedrive_client_id = client_id
+        self.onedrive_settings_error = ""
+        self._set_onedrive_status("Se deschide browserul pentru autentificare...")
+        threading.Thread(
+            target=self._authorize_onedrive,
+            args=(client_id,),
+            daemon=True,
+        ).start()
+
+    def _authorize_onedrive(self, client_id):
+        try:
+            refresh_token = onedrive_backup.authorize(client_id)
+            with self.onedrive_sync_lock:
+                onedrive_backup.store_refresh_token(refresh_token)
+        except (OSError, RuntimeError, ValueError) as error:
+            message = str(error)
+            self.root.after(0, lambda text=message: self._set_onedrive_status(text, error=True))
+            return
+        self.root.after(0, lambda: self._set_onedrive_status("Autentificare reușită; se încarcă backupul."))
+        self._upload_onedrive_backup(client_id)
+
+    def _disconnect_onedrive(self):
+        try:
+            with self.onedrive_sync_lock:
+                onedrive_backup.clear_refresh_token()
+        except RuntimeError as error:
+            self._set_onedrive_status(str(error), error=True)
+            return
+        self._set_onedrive_status("Contul OneDrive a fost deconectat. Backupul local este păstrat.")
+
+    def _queue_onedrive_backup(self):
+        if not self.onedrive_client_id:
+            return
+        threading.Thread(
+            target=self._upload_onedrive_backup,
+            args=(self.onedrive_client_id,),
+            daemon=True,
+        ).start()
+
+    def _upload_onedrive_backup(self, client_id):
+        try:
+            with self.onedrive_sync_lock:
+                refresh_token = onedrive_backup.get_refresh_token()
+                if not refresh_token:
+                    return
+                if not DATA_FILE.exists():
+                    self.root.after(
+                        0,
+                        lambda: self._set_onedrive_status(
+                            "OneDrive este conectat; backupul va fi încărcat la prima salvare."
+                        ),
+                    )
+                    return
+                contents = DATA_FILE.read_bytes()
+                updated_token = onedrive_backup.upload_backup(client_id, refresh_token, contents)
+                if updated_token != refresh_token:
+                    onedrive_backup.store_refresh_token(updated_token)
+        except (OSError, RuntimeError, ValueError) as error:
+            message = f"Backupul local este salvat, dar sincronizarea OneDrive a eșuat: {error}"
+            self.root.after(0, lambda text=message: self._set_onedrive_status(text, error=True))
+            return
+        self.root.after(0, lambda: self._set_onedrive_status("Backupul OneDrive a fost actualizat."))
+
     def _set_vacation_day(self, is_vacation):
         key = self.selected_date.isoformat()
         if (key in self.vacations) == is_vacation:
@@ -730,6 +961,7 @@ class ShiftCalendarApp:
             f"{'marcată CO' if is_vacation else 'nu mai este marcată CO'}."
         )
         self._render_calendar()
+        self._queue_onedrive_backup()
 
     def _generate(self):
         scope = self.scope_var.get()
@@ -750,6 +982,7 @@ class ShiftCalendarApp:
         range_name = "tot anul" if scope == "year" else MONTHS[self.selected_date.month - 1]
         self._set_message(f"Program generat pentru {range_name}: {len(generated)} ture.")
         self._render_calendar()
+        self._queue_onedrive_backup()
 
 
 def main():
