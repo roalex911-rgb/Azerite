@@ -147,6 +147,21 @@ def annual_leave_summary(year, vacations, today=None):
     return summary
 
 
+def monthly_shift_summary(year, month, schedule):
+    month_prefix = f"{year:04d}-{month:02d}-"
+    summary = {"day": 0, "night": 0, "day_hours": 0, "night_hours": 0}
+    for key, shift in schedule.items():
+        if not key.startswith(month_prefix):
+            continue
+        summary[shift] += 1
+        if shift == "day":
+            summary["day_hours"] += 12
+        elif shift == "night":
+            summary["day_hours"] += 4
+            summary["night_hours"] += 8
+    return summary
+
+
 def _read_schedule_file(path):
     if not path.exists():
         return {}, set(), "missing"
@@ -348,8 +363,10 @@ class ShiftCalendarApp:
         self.tabs.pack(fill="both", expand=True)
         schedule_tab = tk.Frame(self.tabs, bg=COLORS["surface"], padx=10, pady=12)
         vacation_tab = tk.Frame(self.tabs, bg=COLORS["surface"], padx=10, pady=12)
+        work_hours_tab = tk.Frame(self.tabs, bg=COLORS["surface"], padx=10, pady=12)
         self.tabs.add(schedule_tab, text="Configurează programul")
         self.tabs.add(vacation_tab, text="Programare concediu")
+        self.tabs.add(work_hours_tab, text="Ore lucrate")
 
         self._label(schedule_tab, "DATA DE REFERINȚĂ", size=9, color=COLORS["muted"]).pack(anchor="w", pady=(0, 7))
         date_row = tk.Frame(schedule_tab, bg=COLORS["surface"])
@@ -458,6 +475,42 @@ class ShiftCalendarApp:
             cursor="hand2",
             pady=9,
         ).pack(fill="x", pady=(8, 0))
+
+        self.work_hours_labels = {}
+        self.work_hours_month_label = self._label(work_hours_tab, "", size=15, bold=True)
+        self.work_hours_month_label.pack(anchor="w", pady=(0, 12))
+        work_hours_frame = tk.Frame(work_hours_tab, bg=COLORS["surface"])
+        work_hours_frame.pack(fill="x")
+        for column in range(2):
+            work_hours_frame.grid_columnconfigure(column, weight=1, uniform="work-hours")
+        for column, (key, title, color) in enumerate(
+            (
+                ("day", "Ore de zi", COLORS["blue"]),
+                ("night", "Ore de noapte", COLORS["purple"]),
+            )
+        ):
+            card = tk.Frame(work_hours_frame, bg=COLORS["raised"], padx=8, pady=8)
+            card.grid(row=0, column=column, sticky="ew", padx=3, pady=3)
+            self._label(
+                card,
+                title,
+                size=8,
+                color=COLORS["muted"],
+                bg=COLORS["raised"],
+                wraplength=120,
+                justify="left",
+            ).pack(anchor="w")
+            value_label = self._label(card, "0 ore", size=14, color=color, bold=True, bg=COLORS["raised"])
+            value_label.pack(anchor="w", pady=(3, 0))
+            self.work_hours_labels[key] = value_label
+        self._label(
+            work_hours_tab,
+            "Tura de zi (08:00–20:00) înseamnă 12 ore de zi. Tura de noapte (20:00–08:00) înseamnă 8 ore de noapte (22:00–06:00) și 4 ore de zi. Orele sunt alocate lunii din data turei din calendar.",
+            size=9,
+            color=COLORS["muted"],
+            justify="left",
+            wraplength=210,
+        ).pack(anchor="w", pady=(12, 0))
 
         calendar = tk.Frame(content, bg=COLORS["surface"], padx=17, pady=17)
         calendar.grid(row=0, column=1, sticky="nsew")
@@ -732,14 +785,7 @@ class ShiftCalendarApp:
         first_day = date(selected.year, selected.month, 1)
         start_day = first_day - timedelta(days=first_day.weekday())
         today = date.today().isoformat()
-        totals = {"day": 0, "night": 0, "vacation": 0}
-        for key, shift in self.schedule.items():
-            try:
-                date_value = date.fromisoformat(key)
-            except ValueError:
-                continue
-            if date_value.year == selected.year and date_value.month == selected.month:
-                totals[shift] += 1
+        totals = monthly_shift_summary(selected.year, selected.month, self.schedule)
         totals["vacation"] = sum(
             1
             for key in self.vacations
@@ -841,6 +887,7 @@ class ShiftCalendarApp:
 
         self._render_summary(totals)
         self._render_leave_summary()
+        self._render_work_hours_summary(totals)
 
     def _render_summary(self, totals):
         summary = (
@@ -873,6 +920,12 @@ class ShiftCalendarApp:
         summary = annual_leave_summary(self.selected_date.year, self.vacations)
         for key, label in self.leave_stat_labels.items():
             label.configure(text=str(summary[key]))
+
+    def _render_work_hours_summary(self, totals):
+        selected = self.selected_date
+        self.work_hours_month_label.configure(text=f"{MONTHS[selected.month - 1]} {selected.year}")
+        self.work_hours_labels["day"].configure(text=f"{totals['day_hours']} ore")
+        self.work_hours_labels["night"].configure(text=f"{totals['night_hours']} ore")
 
     def _set_message(self, text, error=False):
         self.message_var.set(text)
