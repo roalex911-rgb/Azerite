@@ -2,20 +2,24 @@
 """Native desktop shift calendar. Uses only Python's standard library."""
 
 from datetime import date, timedelta
+import io
 import json
 import os
 from pathlib import Path
 import re
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
 
 try:
     import tkinter as tk
-    from tkinter import ttk
+    from tkinter import filedialog, ttk
 except ModuleNotFoundError as error:
     if error.name not in ("tkinter", "_tkinter"):
         raise
     tk = None
+    filedialog = None
     ttk = None
 
 
@@ -272,6 +276,121 @@ def write_schedule(schedule, vacations):
     _write_atomically(DATA_FILE, contents)
 
 
+def write_vacation_report(path, year, vacations):
+    month_dates = {month: [] for month in range(1, 13)}
+    for key in vacations:
+        leave_date = date.fromisoformat(key)
+        if leave_date.year == year:
+            month_dates[leave_date.month].append(leave_date)
+
+    rows = [("Luna", "Data concediului", "Ziua săptămânii")]
+    weekdays = ("luni", "marți", "miercuri", "joi", "vineri", "sâmbătă", "duminică")
+    for month, month_name in enumerate(MONTHS, start=1):
+        leave_dates = sorted(month_dates[month])
+        if leave_dates:
+            rows.extend(
+                (month_name, leave_date.isoformat(), weekdays[leave_date.weekday()])
+                for leave_date in leave_dates
+            )
+        else:
+            rows.append((month_name, "Fără zile CO", ""))
+
+    main_ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    document_rel_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    package_rel_ns = "http://schemas.openxmlformats.org/package/2006/relationships"
+    content_types_ns = "http://schemas.openxmlformats.org/package/2006/content-types"
+    ET.register_namespace("", main_ns)
+    ET.register_namespace("r", document_rel_ns)
+    ET.register_namespace("rel", package_rel_ns)
+    ET.register_namespace("ct", content_types_ns)
+
+    def tag(namespace, name):
+        return f"{{{namespace}}}{name}"
+
+    content_types = ET.Element(tag(content_types_ns, "Types"))
+    ET.SubElement(
+        content_types,
+        tag(content_types_ns, "Default"),
+        {"Extension": "rels", "ContentType": "application/vnd.openxmlformats-package.relationships+xml"},
+    )
+    ET.SubElement(
+        content_types,
+        tag(content_types_ns, "Default"),
+        {"Extension": "xml", "ContentType": "application/xml"},
+    )
+    ET.SubElement(
+        content_types,
+        tag(content_types_ns, "Override"),
+        {
+            "PartName": "/xl/workbook.xml",
+            "ContentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
+        },
+    )
+    ET.SubElement(
+        content_types,
+        tag(content_types_ns, "Override"),
+        {
+            "PartName": "/xl/worksheets/sheet1.xml",
+            "ContentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml",
+        },
+    )
+
+    package_relationships = ET.Element(tag(package_rel_ns, "Relationships"))
+    ET.SubElement(
+        package_relationships,
+        tag(package_rel_ns, "Relationship"),
+        {
+            "Id": "rId1",
+            "Type": f"{document_rel_ns}/officeDocument",
+            "Target": "xl/workbook.xml",
+        },
+    )
+
+    workbook = ET.Element(tag(main_ns, "workbook"))
+    sheets = ET.SubElement(workbook, tag(main_ns, "sheets"))
+    ET.SubElement(
+        sheets,
+        tag(main_ns, "sheet"),
+        {"name": "Concedii", "sheetId": "1", tag(document_rel_ns, "id"): "rId1"},
+    )
+
+    workbook_relationships = ET.Element(tag(package_rel_ns, "Relationships"))
+    ET.SubElement(
+        workbook_relationships,
+        tag(package_rel_ns, "Relationship"),
+        {
+            "Id": "rId1",
+            "Type": f"{document_rel_ns}/worksheet",
+            "Target": "worksheets/sheet1.xml",
+        },
+    )
+
+    worksheet = ET.Element(tag(main_ns, "worksheet"))
+    sheet_data = ET.SubElement(worksheet, tag(main_ns, "sheetData"))
+    for row_index, values in enumerate(rows, start=1):
+        row = ET.SubElement(sheet_data, tag(main_ns, "row"), {"r": str(row_index)})
+        for column_index, value in enumerate(values):
+            cell_reference = f"{chr(ord('A') + column_index)}{row_index}"
+            cell = ET.SubElement(row, tag(main_ns, "c"), {"r": cell_reference, "t": "inlineStr"})
+            inline_string = ET.SubElement(cell, tag(main_ns, "is"))
+            ET.SubElement(inline_string, tag(main_ns, "t")).text = value
+
+    workbook_buffer = io.BytesIO()
+    with zipfile.ZipFile(workbook_buffer, "w", compression=zipfile.ZIP_DEFLATED) as workbook_file:
+        workbook_file.writestr("[Content_Types].xml", ET.tostring(content_types, encoding="utf-8", xml_declaration=True))
+        workbook_file.writestr("_rels/.rels", ET.tostring(package_relationships, encoding="utf-8", xml_declaration=True))
+        workbook_file.writestr("xl/workbook.xml", ET.tostring(workbook, encoding="utf-8", xml_declaration=True))
+        workbook_file.writestr(
+            "xl/_rels/workbook.xml.rels",
+            ET.tostring(workbook_relationships, encoding="utf-8", xml_declaration=True),
+        )
+        workbook_file.writestr(
+            "xl/worksheets/sheet1.xml",
+            ET.tostring(worksheet, encoding="utf-8", xml_declaration=True),
+        )
+    _write_atomically(Path(path), workbook_buffer.getvalue())
+
+
 class ShiftCalendarApp:
     def __init__(self, root):
         self.root = root
@@ -502,6 +621,19 @@ class ShiftCalendarApp:
             cursor="hand2",
             pady=9,
         ).pack(fill="x", pady=(8, 0))
+        tk.Button(
+            vacation_tab,
+            text="Extragere raport",
+            command=self._export_leave_report,
+            bg=COLORS["blue"],
+            fg="#10211c",
+            activebackground="#9fcaff",
+            activeforeground="#10211c",
+            relief="flat",
+            font=("TkDefaultFont", 9, "bold"),
+            cursor="hand2",
+            pady=9,
+        ).pack(fill="x", pady=(8, 0))
 
         self.work_hours_labels = {}
         self.work_hours_month_label = self._label(work_hours_tab, "", size=15, bold=True)
@@ -510,14 +642,13 @@ class ShiftCalendarApp:
         work_hours_frame.pack(fill="x")
         for column in range(2):
             work_hours_frame.grid_columnconfigure(column, weight=1, uniform="work-hours")
-        for column, (key, title, color) in enumerate(
-            (
-                ("day", "Ore de zi", COLORS["blue"]),
-                ("night", "Ore de noapte", COLORS["purple"]),
-            )
+        for key, title, color, row, column, columnspan in (
+            ("day", "Ore de zi", COLORS["blue"], 0, 0, 1),
+            ("night", "Ore de noapte", COLORS["purple"], 0, 1, 1),
+            ("total", "Ore totale", COLORS["green"], 1, 0, 2),
         ):
             card = tk.Frame(work_hours_frame, bg=COLORS["raised"], padx=8, pady=8)
-            card.grid(row=0, column=column, sticky="ew", padx=3, pady=3)
+            card.grid(row=row, column=column, columnspan=columnspan, sticky="ew", padx=3, pady=3)
             self._label(
                 card,
                 title,
@@ -962,6 +1093,27 @@ class ShiftCalendarApp:
         self.work_hours_month_label.configure(text=f"{MONTHS[selected.month - 1]} {selected.year}")
         self.work_hours_labels["day"].configure(text=f"{totals['day_hours']} ore")
         self.work_hours_labels["night"].configure(text=f"{totals['night_hours']} ore")
+        self.work_hours_labels["total"].configure(
+            text=f"{totals['day_hours'] + totals['night_hours']} ore"
+        )
+
+    def _export_leave_report(self):
+        year = self.selected_date.year
+        path = filedialog.asksaveasfilename(
+            parent=self.root,
+            title="Salvează raportul de concedii",
+            initialfile=f"Raport concedii {year}.xlsx",
+            defaultextension=".xlsx",
+            filetypes=(("Excel (*.xlsx)", "*.xlsx"),),
+        )
+        if not path:
+            return
+        try:
+            write_vacation_report(path, year, self.vacations)
+        except (OSError, ValueError, zipfile.BadZipFile) as error:
+            self._set_message(f"Raportul nu a putut fi salvat: {error}", error=True)
+            return
+        self._set_message(f"Raportul de concedii pentru {year} a fost salvat: {path}")
 
     def _set_message(self, text, error=False):
         self.message_var.set(text)
