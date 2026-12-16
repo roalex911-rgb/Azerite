@@ -274,6 +274,8 @@ class ShiftCalendarApp:
         self.message_var = tk.StringVar(value=load_message)
         self._holiday_tooltip = None
         self._calendar_cells = []
+        self._calendar_dates = []
+        self._calendar_holidays = []
         self._summary_value_labels = []
 
         self._configure_styles()
@@ -691,6 +693,14 @@ class ShiftCalendarApp:
             self._holiday_tooltip.destroy()
             self._holiday_tooltip = None
 
+    def _select_calendar_cell(self, index):
+        self._set_date(self._calendar_dates[index])
+
+    def _show_calendar_holiday_tooltip(self, event, index):
+        holiday_name = self._calendar_holidays[index]
+        if holiday_name:
+            self._show_holiday_tooltip(event, holiday_name)
+
     def _previous_month(self):
         year, month = self.selected_date.year, self.selected_date.month - 1
         if month == 0:
@@ -771,12 +781,15 @@ class ShiftCalendarApp:
                 foreground = COLORS["off"]
 
             if index == len(self._calendar_cells):
+                self._calendar_dates.append(current)
+                self._calendar_holidays.append(holiday_name)
                 cell = tk.Frame(self.days_frame, bg=background)
                 cell.grid(row=index // 7, column=index % 7, sticky="nsew", padx=2, pady=2)
                 cell.grid_columnconfigure(0, weight=1)
                 cell.grid_rowconfigure(0, weight=1)
                 button = tk.Button(
                     cell,
+                    command=lambda cell_index=index: self._select_calendar_cell(cell_index),
                     anchor="nw",
                     justify="left",
                     activebackground="#354354",
@@ -800,28 +813,29 @@ class ShiftCalendarApp:
                     padx=2,
                     pady=1,
                 )
+                holiday_label.bind(
+                    "<Enter>",
+                    lambda event, cell_index=index: self._show_calendar_holiday_tooltip(event, cell_index),
+                )
+                holiday_label.bind("<Leave>", self._hide_holiday_tooltip)
+                holiday_label.bind(
+                    "<Button-1>",
+                    lambda _event, cell_index=index: self._select_calendar_cell(cell_index),
+                )
                 self._calendar_cells.append((cell, button, holiday_label))
             else:
                 cell, button, holiday_label = self._calendar_cells[index]
+                self._calendar_dates[index] = current
+                self._calendar_holidays[index] = holiday_name
 
             cell.configure(bg=background)
             button.configure(
                 text=text,
-                command=lambda value=current: self._set_date(value),
                 bg=background,
                 fg=foreground,
             )
             if holiday_name:
                 holiday_label.grid(row=1, column=0, sticky="ew")
-                holiday_label.bind(
-                    "<Enter>",
-                    lambda event, reason=holiday_name: self._show_holiday_tooltip(event, reason),
-                )
-                holiday_label.bind("<Leave>", self._hide_holiday_tooltip)
-                holiday_label.bind(
-                    "<Button-1>",
-                    lambda _event, value=current: self._set_date(value),
-                )
             elif holiday_label.winfo_manager() == "grid":
                 holiday_label.grid_remove()
 
